@@ -50,23 +50,39 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             CLANG_MODULE_CACHE_PATH="$RUNNER_TEMP/ModuleCache" \
             SWIFT_MODULE_CACHE_PATH="$RUNNER_TEMP/ModuleCache" \
-            EXCLUDED_SOURCE_FILE_NAMES="applicationIcon.iconset" \
             TEXTUAL_BUNDLE_IDENTIFIER="com.kubrick06010.textual-silicon" \
             TEXTUAL_GROUP_CONTAINER_IDENTIFIER="com.kubrick06010.textual-silicon.group" \
             TEXTUAL_BUILT_WITH_LICENSE_MANAGER=0 \
             TEXTUAL_BUILT_WITH_SPARKLE_ENABLED=0 \
             build | tee "$RUNNER_TEMP/xcodebuild.log"
 
-          cp "Sources/App/Resources/Images/Application/applicationIcon.icns" \
-            "Build Results/Release/Textual.app/Contents/Resources/applicationIcon.icns"
-
       - name: Validate app bundle
         run: |
           test -d "Build Results/Release/Textual.app"
           test -x "Build Results/Release/Textual.app/Contents/MacOS/Textual"
+          test -f "Build Results/Release/Textual.app/Contents/Resources/applicationIcon.icns"
           lipo -archs "Build Results/Release/Textual.app/Contents/MacOS/Textual" | grep -qw arm64
           plutil -lint "Build Results/Release/Textual.app/Contents/Info.plist"
           codesign --verify --deep --strict --verbose=2 "Build Results/Release/Textual.app"
+
+      - name: Run TextualCoreTests
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project "Sources/App/Textual App.xcodeproj" \
+            -scheme "TextualCoreTests" \
+            -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/TextualTestsDerivedData" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=YES \
+            CODE_SIGN_IDENTITY="-" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CLANG_MODULE_CACHE_PATH="$RUNNER_TEMP/ModuleCache" \
+            SWIFT_MODULE_CACHE_PATH="$RUNNER_TEMP/ModuleCache" \
+            test | tee "$RUNNER_TEMP/xcodebuild-tests.log"
 
       - name: Package artifact
         env:

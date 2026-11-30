@@ -67,11 +67,11 @@ If you do not have a license key, then set the ``TEXTUAL_BUILT_WITH_LICENSE_MANA
 
 ## Building Textual
 
-The latest version of Textual requires two things to be built. One is a valid (does not need to be issued by Apple) code signing certificate. The second is an installation of Xcode 10.0 or newer on macOS High Sierra. **Building on anything earlier is not supported because of Swift 4.2 code.**
+Textual Silicon targets Apple Silicon (`arm64`) and macOS 12 or newer, and builds with Xcode (Swift 5). Local builds default to ad hoc signing in [Configurations/Build/Code Signing Identity.xcconfig](Configurations/Build/Code%20Signing%20Identity.xcconfig).
 
 **DO NOT change the Code Signing Identity setting through Xcode.** Modify [Configurations/Build/Code Signing Identity.xcconfig](Configurations/Build/Code%20Signing%20Identity.xcconfig) instead.
 
-Build Textual using the "Standard Release" build scheme.
+For a local Debug build and launch, run `./script/build_and_run.sh`. For release builds, use the `Textual (Standard Release)` build scheme.
 
 ## Original Limechat License
 
