@@ -47,11 +47,15 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)checkForOtherCopiesOfTextualRunning
 {
 	pid_t ourProcessIdentifier = [[NSProcessInfo processInfo] processIdentifier];
+	NSString *currentBundleIdentifier = [NSBundle mainBundle].bundleIdentifier;
 
 	for (NSRunningApplication *application in RZWorkspace().runningApplications) {
-		if ([application.bundleIdentifier isEqualToString:@"com.codeux.apps.textual"] ||
-			[application.bundleIdentifier isEqualToString:@"com.codeux.apps.textual-mas"] ||
-			[application.bundleIdentifier isEqualToString:@"com.codeux.irc.textual5"])
+		NSString *bundleIdentifier = application.bundleIdentifier;
+
+		if ((currentBundleIdentifier != nil && [bundleIdentifier isEqualToString:currentBundleIdentifier]) ||
+			[bundleIdentifier isEqualToString:@"com.codeux.apps.textual"] ||
+			[bundleIdentifier isEqualToString:@"com.codeux.apps.textual-mas"] ||
+			[bundleIdentifier isEqualToString:@"com.codeux.irc.textual5"])
 		{
 			if (application.processIdentifier == ourProcessIdentifier) {
 				continue;

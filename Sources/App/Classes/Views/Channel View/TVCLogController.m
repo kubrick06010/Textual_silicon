@@ -312,7 +312,15 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 - (void)loadInitialDocument
 {
-	[self loadAlternateHTML:[self initialDocument]];
+	NSString *initialDocument = [self initialDocument];
+
+	if (initialDocument == nil) {
+		LogToConsoleError("Cannot load initial document because the baseLayout template is unavailable");
+
+		return;
+	}
+
+	[self loadAlternateHTML:initialDocument];
 }
 
 - (void)loadAlternateHTML:(NSString *)newHTML
@@ -1649,7 +1657,7 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	return (onlyShowDuringScrolling == NO && usesCustomScrollers && usingWebKit2);
 }
 
-- (NSString *)initialDocument
+- (nullable NSString *)initialDocument
 {
 	NSMutableDictionary *templateTokens = [self generateOverrideStyle];
 
