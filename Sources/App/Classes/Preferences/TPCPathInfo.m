@@ -146,9 +146,22 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (nullable NSURL *)groupContainerURL
 {
-	NSURL *baseURL = [RZFileManager() containerURLForSecurityApplicationGroupIdentifier:TXBundleBuildGroupContainerIdentifier];
+	if ([NSProcessInfo processInfo].environment[@"APP_SANDBOX_CONTAINER_ID"] != nil) {
+		return [RZFileManager() containerURLForSecurityApplicationGroupIdentifier:TXBundleBuildGroupContainerIdentifier];
+	}
 
-	return baseURL;
+	NSArray<NSString *> *pathArray = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+
+	if (pathArray.count == 0) {
+		return nil;
+	}
+
+	NSURL *fallbackURL = [[NSURL fileURLWithPath:pathArray.firstObject isDirectory:YES]
+						  URLByAppendingPathComponent:@"Textual Silicon" isDirectory:YES];
+
+	[self _createDirectoryAtURL:fallbackURL];
+
+	return fallbackURL;
 }
 
 + (nullable NSString *)groupContainerApplicationCaches
