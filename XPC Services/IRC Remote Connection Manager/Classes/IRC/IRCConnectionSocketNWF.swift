@@ -109,7 +109,7 @@ final class ConnectionSocketNWF: ConnectionSocket, ConnectionSocketProtocol
 												  to: secOptions)
 		}
 
-		sec_protocol_options_set_min_tls_protocol_version(secOptions, RCMSecureTransport.minimumProtocolType)
+		sec_protocol_options_set_min_tls_protocol_version(secOptions, .TLSv12)
 
 		sec_protocol_options_set_verify_block(secOptions, { [weak self] (_, trust, completionBlock) in
 			self?.tlsVerifySecProtocol(trust, response: completionBlock)

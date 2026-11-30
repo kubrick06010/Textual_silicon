@@ -239,7 +239,7 @@ final class ConnectionSocketClassic: ConnectionSocket, ConnectionSocketProtocol,
 		/* This makes me cry */
 		var settings:[String : NSObject] = [
 			GCDAsyncSocketManuallyEvaluateTrust : NSNumber(value: true),
-			GCDAsyncSocketSSLProtocolVersionMin : NSNumber(value: RCMSecureTransport.minimumDeprecatedProtocol.rawValue),
+			GCDAsyncSocketSSLProtocolVersionMin : NSNumber(value: SSLProtocol.tlsProtocol12.rawValue),
 			kCFStreamSSLIsServer as String : NSNumber(value: false),
 			kCFStreamSSLPeerName as String : config.serverAddress as NSString
 		]

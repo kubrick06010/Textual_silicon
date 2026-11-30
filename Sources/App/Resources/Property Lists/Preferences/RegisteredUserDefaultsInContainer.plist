@@ -189,7 +189,7 @@
 	<key>PostNotificationsWhileInFocus</key>
 	<true/>
 	<key>PreferModernCiphers</key>
-	<false/>
+	<true/>
 	<key>PreferModernSockets</key>
 	<true/>
 	<key>Off-the-Record Messaging -&gt; Automatically Enable Service</key>
