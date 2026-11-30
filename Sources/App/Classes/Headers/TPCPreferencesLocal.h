@@ -172,6 +172,8 @@ typedef NS_ENUM(NSUInteger, TVCLogMessagePresentationStyle) {
 #endif
 
 + (BOOL)enableEchoMessageCapability;
++ (BOOL)sendTypingIndicators;
++ (BOOL)displayTypingIndicators;
 
 + (BOOL)giveFocusOnMessageCommand;
 

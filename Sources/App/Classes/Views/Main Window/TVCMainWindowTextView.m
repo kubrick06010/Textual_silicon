@@ -36,6 +36,8 @@
  *********************************************************************** */
 
 #import "NSViewHelperPrivate.h"
+#import "IRCChannel.h"
+#import "IRCClient.h"
 #import "IRCColorFormat.h"
 #import "TLOLocalization.h"
 #import "TPCResourceManagerPrivate.h"
@@ -242,6 +244,13 @@ NS_ASSUME_NONNULL_BEGIN
 	[super textDidChange:aNotification];
 
 	[self recalculateTextViewSize];
+
+	IRCClient *selectedClient = self.mainWindow.selectedClient;
+	IRCChannel *selectedChannel = self.mainWindow.selectedChannel;
+
+	if (selectedClient && selectedChannel) {
+		[selectedClient handleTypingInputTextChanged:self.stringValue inChannel:selectedChannel];
+	}
 }
 
 - (void)paste:(nullable id)sender

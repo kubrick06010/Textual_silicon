@@ -99,6 +99,7 @@
 #import "TLOLocalization.h"
 #import "TLONotificationControllerPrivate.h"
 #import "../Headers/TXNotificationEventPolicy.h"
+#import "../Headers/IRCTypingTracker.h"
 #import "TLOpenLink.h"
 #import "TLOSoundPlayer.h"
 #import "TLOSpeechSynthesizerPrivate.h"
@@ -253,6 +254,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong, nullable) NSMutableArray<IRCChannel *> *channelsToAutojoin;
 @property (nonatomic, strong) IRCAddressBookMatchCache *addressBookMatchCache;
 @property (nonatomic, strong) IRCAddressBookUserTrackingContainer *trackedUsers;
+@property (nonatomic, strong) IRCTypingTracker *typingTracker;
 @property (nonatomic, strong) IRCClientRequestedCommands *requestedCommands;
 @property (nonatomic, strong) IRCIsonRoundCoordinator *isonRoundCoordinator;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCTimedCommand *> *timedCommands;
@@ -6113,6 +6115,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	[self changeStateOffWithError:disconnectError];
 
+	[self _resetTypingState];
+
 	if (self.disconnectCallback) {
 		self.disconnectCallback();
 		self.disconnectCallback = nil;
@@ -6240,6 +6244,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			case IRCRemoteCommandNotice: // Command: NOTICE
 			case IRCRemoteCommandPrivmsg: // Command: PRIVMSG
 			{
+				[self _clearTypingForIncomingMessage:message];
+
 				[self receivePrivmsgAndNotice:message];
 
 				break;
@@ -6264,6 +6270,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			}
 			case IRCRemoteCommandKick: // Command: KICK
 			{
+				[self _clearTypingForSender:[message paramAt:1] inTarget:[message paramAt:0]];
+
 				[self receiveKick:message];
 
 				break;
@@ -6282,12 +6290,16 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			}
 			case IRCRemoteCommandNick: // Command: NICK
 			{
+				[self _clearTypingEverywhereForSender:message.senderNickname];
+
 				[self receiveNick:message];
 
 				break;
 			}
 			case IRCRemoteCommandPart: // Command: PART
 			{
+				[self _clearTypingForSender:message.senderNickname inTarget:[message paramAt:0]];
+
 				[self receivePart:message];
 
 				break;
@@ -6300,6 +6312,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			}
 			case IRCRemoteCommandQuit: // Command: QUIT
 			{
+				[self _clearTypingEverywhereForSender:message.senderNickname];
+
 				[self receiveQuit:message];
 
 				break;
@@ -6346,6 +6360,14 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			case IRCRemoteCommandChghost:
 			{
 				[self receiveChangeHost:message];
+
+				break;
+			}
+			default:
+			{
+				if ([message.command isEqualToString:@"TAGMSG"]) {
+					[self receiveTagMessage:message];
+				}
 
 				break;
 			}
@@ -8459,6 +8481,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			break;
 		}
+		case ClientIRCv3SupportedCapabilityMessageTags:
+		{
+			stringValue = @"message-tags";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityPlayback:
 		{
 			stringValue = @"playback";
@@ -8556,6 +8584,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		return ClientIRCv3SupportedCapabilityEchoMessage;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]) {
 		return ClientIRCv3SupportedCapabilityMultiPrefix;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"message-tags"]) {
+		return ClientIRCv3SupportedCapabilityMessageTags;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"identify-msg"]) {
 		return ClientIRCv3SupportedCapabilityIdentifyMsg;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"identify-ctcp"]) {
@@ -8606,6 +8636,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	appendValue(ClientIRCv3SupportedCapabilityIdentifyCTCP);
 	appendValue(ClientIRCv3SupportedCapabilityIdentifyMsg);
 	appendValue(ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL);
+	appendValue(ClientIRCv3SupportedCapabilityMessageTags);
 	appendValue(ClientIRCv3SupportedCapabilityMultiPrefix);
 	appendValue(ClientIRCv3SupportedCapabilityPlayback);
 	appendValue(ClientIRCv3SupportedCapabilityServerTime);
@@ -8643,6 +8674,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			 capability == ClientIRCv3SupportedCapabilityEchoMessage			||
 			 capability == ClientIRCv3SupportedCapabilityIdentifyCTCP			||
 			 capability == ClientIRCv3SupportedCapabilityIdentifyMsg			||
+			 capability == ClientIRCv3SupportedCapabilityMessageTags			||
 			 capability == ClientIRCv3SupportedCapabilityMultiPrefix			||
 			 capability == ClientIRCv3SupportedCapabilitySASLGeneric			||
 			 capability == ClientIRCv3SupportedCapabilityServerTime				||
@@ -8703,6 +8735,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	 [capabilityString isEqualToStringIgnoringCase:@"chghost"]					||
 	 [capabilityString isEqualToStringIgnoringCase:@"identify-ctcp"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"identify-msg"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"message-tags"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"sasl"]						||
 	 [capabilityString isEqualToStringIgnoringCase:@"server-time"]				||
@@ -13733,6 +13766,203 @@ present_error:
 	[windowController() removeWindowFromWindowList:[self channelListDialogWindowKey]];
 }
 
+#pragma mark -
+#pragma mark IRCv3 Typing Indicators
+
+- (IRCTypingTracker *)typingTracker
+{
+	if (self->_typingTracker == nil) {
+		self->_typingTracker = [IRCTypingTracker new];
+	}
+
+	return self->_typingTracker;
+}
+
+- (void)_postTypingStateDidChange
+{
+	XRPerformBlockAsynchronouslyOnMainQueue(^{
+		[RZNotificationCenter() postNotificationName:IRCClientTypingStateDidChangeNotification object:self];
+	});
+}
+
+- (void)_resetTypingState
+{
+	if (self->_typingTracker == nil) {
+		return;
+	}
+
+	[self->_typingTracker resetAll];
+
+	[self _postTypingStateDidChange];
+}
+
+- (void)_clearTypingForSender:(nullable NSString *)senderNickname inTarget:(nullable NSString *)targetName
+{
+	if (self->_typingTracker == nil || senderNickname.length == 0 || targetName.length == 0) {
+		return;
+	}
+
+	if ([self->_typingTracker clearSender:senderNickname forTarget:targetName]) {
+		[self _postTypingStateDidChange];
+	}
+}
+
+- (void)_clearTypingEverywhereForSender:(nullable NSString *)senderNickname
+{
+	if (self->_typingTracker == nil || senderNickname.length == 0) {
+		return;
+	}
+
+	if ([self->_typingTracker clearSenderEverywhere:senderNickname]) {
+		[self _postTypingStateDidChange];
+	}
+}
+
+- (void)_clearTypingForIncomingMessage:(IRCMessage *)message
+{
+	if (self->_typingTracker == nil) {
+		return;
+	}
+
+	NSString *senderNickname = message.senderNickname;
+	NSString *rawTarget = [message paramAt:0];
+
+	if (senderNickname.length == 0 || rawTarget.length == 0) {
+		return;
+	}
+
+	NSString *targetName = rawTarget;
+
+	if ([self nicknameIsMyself:rawTarget]) {
+		targetName = senderNickname;
+	}
+
+	[self _clearTypingForSender:senderNickname inTarget:targetName];
+}
+
+- (void)receiveTagMessage:(IRCMessage *)message
+{
+	if ([TPCPreferences displayTypingIndicators] == NO) {
+		return;
+	}
+
+	NSString *typingTag = message.messageTags[@"+typing"];
+
+	if (typingTag.length == 0) {
+		return;
+	}
+
+	IRCTypingState state = [IRCTypingTracker typingStateFromTagValue:typingTag];
+
+	if (state == IRCTypingStateNone) {
+		return;
+	}
+
+	NSString *senderNickname = message.senderNickname;
+	NSString *rawTarget = [message paramAt:0];
+
+	if (senderNickname.length == 0 || rawTarget.length == 0) {
+		return;
+	}
+
+	NSString *targetName = rawTarget;
+
+	if ([self nicknameIsMyself:rawTarget]) {
+		targetName = senderNickname;
+	}
+
+	IRCChannel *channel = [self findChannel:targetName];
+	BOOL channelDisabled = (channel != nil && channel.config.disableTypingIndicators);
+
+	BOOL changed = [self.typingTracker recordIncomingState:state
+												fromSender:senderNickname
+												 forTarget:targetName
+											 localNickname:self.userNickname
+										   channelDisabled:channelDisabled
+													atTime:[NSDate timeIntervalSinceReferenceDate]];
+
+	if (changed) {
+		[self _postTypingStateDidChange];
+	}
+}
+
+- (nullable NSString *)typingIndicatorForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if ([TPCPreferences displayTypingIndicators] == NO || channel.config.disableTypingIndicators) {
+		return nil;
+	}
+
+	if (self->_typingTracker == nil) {
+		return nil;
+	}
+
+	return [self->_typingTracker formattedIndicatorForTarget:channel.name
+													  atTime:[NSDate timeIntervalSinceReferenceDate]];
+}
+
+- (void)handleTypingInputTextChanged:(nullable NSString *)inputText inChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (channel.isChannel == NO && channel.isPrivateMessage == NO) {
+		return;
+	}
+
+	IRCTypingState state = [self.typingTracker outgoingStateForInputText:inputText
+																  target:channel.name
+														   globalConsent:[TPCPreferences sendTypingIndicators]
+														 channelDisabled:channel.config.disableTypingIndicators
+													  messageTagsEnabled:[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags]
+															 isConnected:self.isLoggedIn
+																  atTime:[NSDate timeIntervalSinceReferenceDate]];
+
+	NSString *command = [IRCTypingTracker formattedTagMessageCommandForState:state target:channel.name];
+
+	if (command) {
+		[self sendLine:command];
+	}
+}
+
+- (void)handleTypingInputClearedOrSentInChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (channel.isChannel == NO && channel.isPrivateMessage == NO) {
+		return;
+	}
+
+	IRCTypingState state = [self.typingTracker outgoingStateOnClearOrSendForTarget:channel.name
+																	 globalConsent:[TPCPreferences sendTypingIndicators]
+																   channelDisabled:channel.config.disableTypingIndicators
+																messageTagsEnabled:[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags]
+																	   isConnected:self.isLoggedIn];
+
+	NSString *command = [IRCTypingTracker formattedTagMessageCommandForState:state target:channel.name];
+
+	if (command) {
+		[self sendLine:command];
+	}
+}
+
+- (void)setTypingIndicatorsDisabled:(BOOL)disabled forChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	IRCChannelConfigMutable *config = [channel.config mutableCopy];
+	config.disableTypingIndicators = disabled;
+	[channel updateConfig:config];
+
+	if (disabled && self->_typingTracker) {
+		[self->_typingTracker clearTarget:channel.name];
+	}
+
+	[self _postTypingStateDidChange];
+}
+
 @end
+
+NSNotificationName const IRCClientTypingStateDidChangeNotification = @"IRCClientTypingStateDidChangeNotification";
 
 NS_ASSUME_NONNULL_END

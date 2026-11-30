@@ -280,6 +280,11 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 							   selector:@selector(themeVarietyChanged:)
 								   name:TPCThemeVarietyChangedNotification
 								 object:nil];
+
+	[RZNotificationCenter() addObserver:self
+							   selector:@selector(typingStateChanged:)
+								   name:IRCClientTypingStateDidChangeNotification
+								 object:nil];
 }
 
 - (void)configureKeyboardNavigationAndAccessibility
@@ -316,6 +321,13 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 - (void)themeVarietyChanged:(NSNotification *)notification
 {
 	[self reloadTheme];
+}
+
+- (void)typingStateChanged:(NSNotification *)notification
+{
+	if (notification.object == self.selectedClient) {
+		[self updateTitle];
+	}
 }
 
 - (void)applicationAppearanceChanged:(NSNotification *)notification
@@ -1311,6 +1323,13 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 
 	self.inputTextField.attributedStringValue = [NSAttributedString attributedString];
 
+	IRCClient *selectedClient = self.selectedClient;
+	IRCChannel *selectedChannel = self.selectedChannel;
+
+	if (selectedClient && selectedChannel) {
+		[selectedClient handleTypingInputClearedOrSentInChannel:selectedChannel];
+	}
+
 	[self.inputHistoryManager clearCurrentDraft];
 
 	[self.inputHistoryManager add:stringValue];
@@ -1332,7 +1351,89 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 		return;
 	}
 
+	if ([self handleTypingSlashCommand:stringValue]) {
+		return;
+	}
+
 	[self.selectedClient inputText:stringValue asCommand:command];
+}
+
+- (BOOL)handleTypingSlashCommand:(NSString *)inputString
+{
+	NSString *trimmed = [inputString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if ([trimmed isEqualToStringIgnoringCase:@"/typing"] == NO &&
+		[trimmed.lowercaseString hasPrefix:@"/typing "] == NO)
+	{
+		return NO;
+	}
+
+	IRCClient *client = self.selectedClient;
+	IRCChannel *channel = self.selectedChannel;
+
+	if (client == nil) {
+		return YES;
+	}
+
+	NSArray<NSString *> *parts = [trimmed componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+	NSMutableArray<NSString *> *tokens = [NSMutableArray array];
+
+	for (NSString *part in parts) {
+		if (part.length > 0) {
+			[tokens addObject:part.lowercaseString];
+		}
+	}
+
+	if (tokens.count == 3) {
+		NSString *scope = tokens[1];
+		NSString *value = tokens[2];
+		BOOL enable = ([value isEqualToString:@"on"] || [value isEqualToString:@"1"] || [value isEqualToString:@"yes"]);
+		BOOL disable = ([value isEqualToString:@"off"] || [value isEqualToString:@"0"] || [value isEqualToString:@"no"]);
+
+		if (enable || disable) {
+			if ([scope isEqualToString:@"send"]) {
+				[RZUserDefaults() setBool:enable forKey:@"SendTypingIndicators"];
+				[client printDebugInformation:(enable ? @"IRCv3 typing indicators: sending enabled." : @"IRCv3 typing indicators: sending disabled.")];
+
+				return YES;
+			} else if ([scope isEqualToString:@"display"]) {
+				[RZUserDefaults() setBool:enable forKey:@"DisplayTypingIndicators"];
+				[self updateTitle];
+				[client printDebugInformation:(enable ? @"IRCv3 typing indicators: display enabled." : @"IRCv3 typing indicators: display disabled.")];
+
+				return YES;
+			} else if ([scope isEqualToString:@"channel"] && channel != nil) {
+				[client setTypingIndicatorsDisabled:disable forChannel:channel];
+				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: %@.", channel.name, (enable ? @"enabled" : @"disabled")]
+									inChannel:channel];
+
+				return YES;
+			}
+		}
+	}
+
+	BOOL sendEnabled = [TPCPreferences sendTypingIndicators];
+	BOOL displayEnabled = [TPCPreferences displayTypingIndicators];
+	BOOL capEnabled = [client isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags];
+	NSString *channelState = (channel != nil)
+		? [NSString stringWithFormat:@"%@, channel %@: %@",
+		   (capEnabled ? @"message-tags negotiated" : @"message-tags unavailable"),
+		   channel.name,
+		   (channel.config.disableTypingIndicators ? @"disabled" : @"enabled")]
+		: (capEnabled ? @"message-tags negotiated" : @"message-tags unavailable");
+
+	NSString *summary = [NSString stringWithFormat:@"IRCv3 typing — send: %@, display: %@ (%@). Usage: /typing [send|display|channel] [on|off]",
+						 (sendEnabled ? @"on" : @"off"),
+						 (displayEnabled ? @"on" : @"off"),
+						 channelState];
+
+	if (channel) {
+		[client printDebugInformation:summary inChannel:channel];
+	} else {
+		[client printDebugInformation:summary];
+	}
+
+	return YES;
 }
 
 #pragma mark -
@@ -2030,8 +2131,17 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 	}
 
 	NSString *connectionStatus = TVCMainWindowConnectionStatusForClient(u);
+	NSString *typingIndicator = (c != nil) ? [u typingIndicatorForChannel:c] : nil;
 
-	self.subtitle = connectionStatus;
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateTitle) object:nil];
+
+	if (typingIndicator.length > 0) {
+		self.subtitle = typingIndicator;
+
+		[self performSelector:@selector(updateTitle) withObject:nil afterDelay:2.0];
+	} else {
+		self.subtitle = connectionStatus;
+	}
 
 	NSMutableString *title = [NSMutableString string];
 

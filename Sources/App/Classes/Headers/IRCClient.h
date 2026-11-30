@@ -78,7 +78,8 @@ typedef NS_OPTIONS(NSUInteger, ClientIRCv3SupportedCapability) {
 	ClientIRCv3SupportedCapabilityWatchCommand			= 1 << 12, // YES if the WATCH command is supported
 	ClientIRCv3SupportedCapabilityZNCCertInfoModule		= 1 << 13, // YES if the ZNC vendor specific CAP supported
 	ClientIRCv3SupportedCapabilityZNCSelfMessage		= 1 << 14, // YES if the ZNC vendor specific CAP supported
-	ClientIRCv3SupportedCapabilityChangeHost			= 1 << 15  // YES if the CHGHOST CAP supported
+	ClientIRCv3SupportedCapabilityChangeHost			= 1 << 15, // YES if the CHGHOST CAP supported
+	ClientIRCv3SupportedCapabilityMessageTags			= 1 << 16  // YES if the message-tags CAP supported
 };
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientConfigurationWasUpdatedNotification;
@@ -93,6 +94,7 @@ TEXTUAL_EXTERN NSNotificationName const IRCClientWillDisconnectNotification;
 TEXTUAL_EXTERN NSNotificationName const IRCClientDidDisconnectNotification;
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientUserNicknameChangedNotification;
+TEXTUAL_EXTERN NSNotificationName const IRCClientTypingStateDidChangeNotification;
 
 @interface IRCClient : IRCTreeItem <IRCConnectionDelegate>
 @property (readonly, copy) IRCClientConfig *config;
@@ -337,6 +339,11 @@ TEXTUAL_EXTERN NSNotificationName const IRCClientUserNicknameChangedNotification
 #pragma mark -
 
 - (void)clearCachedHighlights;
+
+- (nullable NSString *)typingIndicatorForChannel:(IRCChannel *)channel;
+- (void)handleTypingInputTextChanged:(nullable NSString *)inputText inChannel:(IRCChannel *)channel;
+- (void)handleTypingInputClearedOrSentInChannel:(IRCChannel *)channel;
+- (void)setTypingIndicatorsDisabled:(BOOL)disabled forChannel:(IRCChannel *)channel;
 
 /* -config may not always reflect the current state of the client.
  * This is because its too costly to mutate it for stuff that changes

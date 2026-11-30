@@ -76,6 +76,10 @@
 	<false/>
 	<key>DisplayServerMessageOfTheDayOnConnect</key>
 	<true/>
+	<key>DisplayTypingIndicators</key>
+	<true/>
+	<key>SendTypingIndicators</key>
+	<false/>
 	<key>DisplayUserListNoModeSymbol</key>
 	<true/>
 	<key>File Transfers -&gt; File Transfer IP Address Detection Method</key>

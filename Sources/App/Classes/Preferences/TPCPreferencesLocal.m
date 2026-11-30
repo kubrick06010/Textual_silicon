@@ -223,6 +223,16 @@ NSUInteger const TPCPreferencesDictionaryVersion = 602;
 	return NO;
 }
 
++ (BOOL)sendTypingIndicators
+{
+	return [RZUserDefaults() boolForKey:@"SendTypingIndicators"];
+}
+
++ (BOOL)displayTypingIndicators
+{
+	return [RZUserDefaults() boolForKey:@"DisplayTypingIndicators"];
+}
+
 + (BOOL)displayServerMOTD
 {
 	return [RZUserDefaults() boolForKey:@"DisplayServerMessageOfTheDayOnConnect"];

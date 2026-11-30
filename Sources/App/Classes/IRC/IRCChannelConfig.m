@@ -58,6 +58,7 @@ NS_ASSUME_NONNULL_BEGIN
 	  @"channelType" : @(IRCChannelTypeChannel),
 	  @"ignoreGeneralEventMessages"	: @(NO),
 	  @"ignoreHighlights" : @(NO),
+	  @"disableTypingIndicators" : @(NO),
 	  @"inlineMediaEnabled" : @(NO),
 	  @"inlineMediaDisabled" : @(NO),
 	  @"pushNotifications" : @(YES),
@@ -137,6 +138,7 @@ NS_ASSUME_NONNULL_BEGIN
 	[defaultsMutable assignBoolTo:&self->_autoJoin forKey:@"autoJoin"];
 	[defaultsMutable assignBoolTo:&self->_ignoreGeneralEventMessages forKey:@"ignoreGeneralEventMessages"];
 	[defaultsMutable assignBoolTo:&self->_ignoreHighlights forKey:@"ignoreHighlights"];
+	[defaultsMutable assignBoolTo:&self->_disableTypingIndicators forKey:@"disableTypingIndicators"];
 	[defaultsMutable assignBoolTo:&self->_inlineMediaDisabled forKey:@"inlineMediaDisabled"];
 	[defaultsMutable assignBoolTo:&self->_inlineMediaEnabled forKey:@"inlineMediaEnabled"];
 
@@ -214,6 +216,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 		[dic setBool:self.ignoreGeneralEventMessages forKey:@"ignoreGeneralEventMessages"];
 		[dic setBool:self.ignoreHighlights forKey:@"ignoreHighlights"];
+		[dic setBool:self.disableTypingIndicators forKey:@"disableTypingIndicators"];
 
 		[dic setBool:self.inlineMediaDisabled forKey:@"inlineMediaDisabled"];
 		[dic setBool:self.inlineMediaEnabled forKey:@"inlineMediaEnabled"];
@@ -450,6 +453,7 @@ NS_ASSUME_NONNULL_BEGIN
 @dynamic defaultTopic;
 @dynamic ignoreGeneralEventMessages;
 @dynamic ignoreHighlights;
+@dynamic disableTypingIndicators;
 @dynamic inlineMediaDisabled;
 @dynamic inlineMediaEnabled;
 @dynamic pushNotifications;
@@ -491,6 +495,13 @@ NS_ASSUME_NONNULL_BEGIN
 {
 	if (self->_ignoreHighlights != ignoreHighlights) {
 		self->_ignoreHighlights = ignoreHighlights;
+	}
+}
+
+- (void)setDisableTypingIndicators:(BOOL)disableTypingIndicators
+{
+	if (self->_disableTypingIndicators != disableTypingIndicators) {
+		self->_disableTypingIndicators = disableTypingIndicators;
 	}
 }
 

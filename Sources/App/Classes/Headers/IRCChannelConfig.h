@@ -53,6 +53,7 @@ typedef NS_ENUM(NSUInteger, IRCChannelType) {
 @property (readonly) BOOL autoJoin;
 @property (readonly) BOOL ignoreGeneralEventMessages;
 @property (readonly) BOOL ignoreHighlights;
+@property (readonly) BOOL disableTypingIndicators;
 @property (readonly) BOOL inlineMediaDisabled;
 @property (readonly) BOOL inlineMediaEnabled;
 @property (readonly) BOOL pushNotifications;
@@ -92,6 +93,7 @@ typedef NS_ENUM(NSUInteger, IRCChannelType) {
 @property (nonatomic, assign, readwrite) BOOL autoJoin;
 @property (nonatomic, assign, readwrite) BOOL ignoreGeneralEventMessages;
 @property (nonatomic, assign, readwrite) BOOL ignoreHighlights;
+@property (nonatomic, assign, readwrite) BOOL disableTypingIndicators;
 @property (nonatomic, assign, readwrite) BOOL inlineMediaDisabled;
 @property (nonatomic, assign, readwrite) BOOL inlineMediaEnabled;
 @property (nonatomic, assign, readwrite) BOOL pushNotifications;
