@@ -34,7 +34,7 @@
  *
  *********************************************************************** */
 
-#import "IRCTypingTracker.h"
+#import "../Headers/IRCTypingTracker.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
