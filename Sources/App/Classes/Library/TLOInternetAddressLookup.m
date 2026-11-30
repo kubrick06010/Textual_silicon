@@ -129,23 +129,19 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)addressSourceURL
 {
-	if ([TPCPreferences fileTransferIPAddressDetectionMethod] == TXFileTransferIPAddressMethodRouterAndThirdParty) {
-		return [self thirdPartySourceURL];
-	}
-	
-	return @"https://myip.codeux.com/";
+	return [self thirdPartySourceURL];
 }
 
 - (NSString *)thirdPartySourceURL
 {
 	NSArray *services = @[
+	  @"https://api.ipify.org",
+	  @"https://icanhazip.com/",
+	  @"https://ifconfig.me/ip",
 	  @"https://wtfismyip.com/text",
-	  @"https://canhazip.com/",
-	  @"http://ifconfig.me/ip",
-	  @"http://v4.ipv6-test.com/api/myip.php",
 	];
 
-	NSUInteger randomIndex = (arc4random() % services.count);
+	NSUInteger randomIndex = arc4random_uniform((uint32_t)services.count);
 
 	return services[randomIndex];
 }

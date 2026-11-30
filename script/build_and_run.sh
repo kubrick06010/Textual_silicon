@@ -4,7 +4,7 @@ set -euo pipefail
 
 MODE="${1:-run}"
 APP_NAME="Textual"
-BUNDLE_ID="com.codeux.apps.textual"
+BUNDLE_ID="com.kubrick06010.textual-silicon"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_PATH="$ROOT_DIR/Sources/App/Textual App.xcodeproj"

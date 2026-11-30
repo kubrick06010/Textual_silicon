@@ -130,7 +130,7 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 	else if ([action isEqualToString:@"newsletter"])
 	{
-		[TLOpenLink openWithString:@"https://www.codeux.com/textual/newsletter/" inBackground:NO];
+		[TLOpenLink openWithString:@"https://github.com/kubrick06010/Textual_silicon/releases" inBackground:NO];
 	}
 	else if ([action isEqualToString:@"support-channel"])
 	{
