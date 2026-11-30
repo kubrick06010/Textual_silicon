@@ -1,12 +1,12 @@
 [submodule "Frameworks/Auto Hyperlinks"]
 	path = Frameworks/Auto Hyperlinks
-	url = https://github.com/Codeux-Software/Auto-Hyperlinks.git
+	url = https://github.com/kubrick06010/Auto-Hyperlinks.git
 [submodule "Frameworks/Cocoa Extensions"]
 	path = Frameworks/Cocoa Extensions
-	url = https://github.com/Codeux-Software/Cocoa-Extensions.git
+	url = https://github.com/kubrick06010/Cocoa-Extensions.git
 [submodule "Frameworks/Encryption Kit"]
 	path = Frameworks/Encryption Kit
-	url = https://github.com/Codeux-Software/Encryption-Kit.git
+	url = https://github.com/kubrick06010/Encryption-Kit.git
 [submodule "Frameworks/Static Libraries"]
 	path = Frameworks/Static Libraries
-	url = https://github.com/Codeux-Software/Static-Libraries.git
+	url = https://github.com/kubrick06010/Static-Libraries.git
