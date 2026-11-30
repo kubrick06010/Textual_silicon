@@ -98,20 +98,20 @@ class ConnectionSocket: NSObject
 			return
 		}
 
+		if SecTrustEvaluateWithError(trust, nil) {
+			response(true)
+
+			return
+		}
+
 		var evaluationResult: SecTrustResultType = .invalid
 
-		let evaluationStatus = SecTrustEvaluate(trust, &evaluationResult)
+		if (SecTrustGetTrustResult(trust, &evaluationResult) == errSecSuccess &&
+			evaluationResult == .recoverableTrustFailure)
+		{
+			delegate?.connection(self, requiresTrust: response)
 
-		if (evaluationStatus == errSecSuccess) {
-			if (evaluationResult == .unspecified || evaluationResult == .proceed) {
-				response(true)
-
-				return
-			} else if (evaluationResult == .recoverableTrustFailure) {
-				delegate?.connection(self, requiresTrust: response)
-
-				return
-			}
+			return
 		}
 
 		response(false)
