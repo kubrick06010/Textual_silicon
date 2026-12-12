@@ -80,6 +80,8 @@
 	<true/>
 	<key>SendTypingIndicators</key>
 	<false/>
+	<key>Silicon Conversation Enhancements</key>
+	<true/>
 	<key>DisplayUserListNoModeSymbol</key>
 	<true/>
 	<key>File Transfers -&gt; File Transfer IP Address Detection Method</key>

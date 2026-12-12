@@ -750,6 +750,11 @@ NSUInteger const TPCPreferencesDictionaryVersion = 602;
 	return [RZUserDefaults() boolForKey:@"WebViewProcessPoolSizeIsLimited"];
 }
 
++ (BOOL)siliconConversationEnhancements
+{
+	return [RZUserDefaults() boolForKey:@"Silicon Conversation Enhancements"];
+}
+
 + (BOOL)webKit2PreviewLinks
 {
 	return [RZUserDefaults() boolForKey:@"WebViewPreviewLinks"];
