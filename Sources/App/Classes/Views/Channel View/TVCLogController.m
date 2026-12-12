@@ -365,7 +365,7 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	[backingView stopLoading]; // allow view to teardown
 	self.backingView = nil;
 
-	if (isTerminatingApplication == NO && backingView.isUsingWebKit2) {
+	if (isTerminatingApplication == NO && backingView != nil) {
 		TVCLogControllerRetainBackingViewUntilCurrentTransactionCompletes(backingView);
 	}
 
@@ -468,7 +468,7 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	[backingView stopLoading];
 
-	if (backingView.isUsingWebKit2) {
+	if (backingView != nil) {
 		TVCLogControllerRetainBackingViewUntilCurrentTransactionCompletes(backingView);
 	}
 }
@@ -1324,10 +1324,6 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 		return;
 	}
 
-	if (self.backingView.isUsingWebKit2 != [TVCLogView webKit2Enabled]) {
-		[self rebuildBackingView];
-	}
-
 	[self loadInitialDocument];
 }
 
@@ -1964,9 +1960,7 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	BOOL usesCustomScrollers = [TPCPreferences themeChannelViewUsesCustomScrollers];
 
-	BOOL usingWebKit2 = self.backingView.isUsingWebKit2;
-
-	return (onlyShowDuringScrolling == NO && usesCustomScrollers && usingWebKit2);
+	return (onlyShowDuringScrolling == NO && usesCustomScrollers);
 }
 
 - (nullable NSString *)initialDocument
