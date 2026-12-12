@@ -126,6 +126,19 @@ NSTimeInterval const IRCTypingPausedThrottleInterval = 30.0;
 	return [NSString stringWithFormat:@"@+typing=%@ TAGMSG %@", tagValue, target];
 }
 
++ (NSString *)plainInputStringForSlashCommand:(nullable id)input
+{
+	if ([input isKindOfClass:[NSAttributedString class]]) {
+		return [(NSAttributedString *)input string];
+	}
+
+	if ([input isKindOfClass:[NSString class]]) {
+		return input;
+	}
+
+	return @"";
+}
+
 + (BOOL)inputTextEligibleForTypingIndicator:(nullable NSString *)inputText
 {
 	if (inputText.length == 0) {
