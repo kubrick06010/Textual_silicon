@@ -43,7 +43,7 @@
 #import "IRCClientConfig.h"
 #import "IRCClientPrivate.h"
 #import "IRCTreeItemPrivate.h"
-#import "IRCTypingTracker.h"
+#import "../../Headers/IRCTypingTracker.h"
 #import "IRCUserRelationsPrivate.h"
 #import "IRCWorldPrivate.h"
 #import "TVCDockIconPrivate.h"
