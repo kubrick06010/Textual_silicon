@@ -54,6 +54,9 @@ TEXTUAL_EXTERN BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLin
 - (instancetype)initWithClient:(IRCClient *)client inWindow:(TVCMainWindow *)window NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithChannel:(IRCChannel *)channel inWindow:(TVCMainWindow *)window NS_DESIGNATED_INITIALIZER;
 
+- (nullable TVCLogView *)ensureBackingViewLoaded;
+- (void)evictBackingViewForMemoryManagement;
+
 - (void)notifyDidBecomeHidden;
 - (void)notifyDidBecomeVisible;
 - (void)notifySelectionChanged;

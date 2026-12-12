@@ -44,7 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
 TEXTUAL_EXTERN NSNotificationName const TVCLogControllerViewFinishedLoadingNotification;
 
 @interface TVCLogController : NSObject
-@property (readonly) TVCLogView *backingView;
+@property (readonly, nullable) TVCLogView *backingView;
 @property (readonly, getter=viewIsEncrypted) BOOL encrypted;
 @property (readonly, getter=viewIsLoaded) BOOL loaded;
 @property (readonly, getter=viewIsSelected) BOOL selected;

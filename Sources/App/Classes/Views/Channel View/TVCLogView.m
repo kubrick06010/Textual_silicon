@@ -56,6 +56,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) id webViewBacking;
 @property (nonatomic, readwrite, assign) BOOL isUsingWebKit2;
 @property (nonatomic, getter=isLayingOutView, readwrite) BOOL layingOutView;
+@property (nonatomic, copy, nullable) NSURL *temporaryDocumentURL;
 @end
 
 @implementation TVCLogView
@@ -86,7 +87,22 @@ NSString * const TVCLogViewCommonUserAgentString = @"Textual Silicon/1.0 (+https
 
 - (void)dealloc
 {
+	[self removeTemporaryDocumentFile];
+
 	self.webViewBacking = nil;
+}
+
+- (void)removeTemporaryDocumentFile
+{
+	NSURL *temporaryDocumentURL = self.temporaryDocumentURL;
+
+	if (temporaryDocumentURL == nil) {
+		return;
+	}
+
+	self.temporaryDocumentURL = nil;
+
+	[RZFileManager() removeItemAtURL:temporaryDocumentURL error:NULL];
 }
 
 + (BOOL)webKit2Enabled
@@ -249,6 +265,8 @@ TEXTUAL_IGNORE_WEBKIT_DEPRECATIONS_END
 
 	[self recreateTemporaryCopyOfThemeIfNecessary];
 
+	[self removeTemporaryDocumentFile];
+
 	WKWebView *webView = self.webViewBacking;
 
 	NSString *filename = [NSString stringWithFormat:@"%@.html", [NSString stringWithUUID]];
@@ -262,6 +280,8 @@ TEXTUAL_IGNORE_WEBKIT_DEPRECATIONS_END
 
 		return;
 	}
+
+	self.temporaryDocumentURL = filePath;
 
 	[webView loadFileURL:filePath
  allowingReadAccessToURL:themeController().temporaryURL];

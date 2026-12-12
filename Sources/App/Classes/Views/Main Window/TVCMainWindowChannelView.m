@@ -41,7 +41,7 @@
 #import "TPCThemeController.h"
 #import "TPCTheme.h"
 #import "IRCTreeItem.h"
-#import "TVCLogController.h"
+#import "TVCLogControllerPrivate.h"
 #import "TVCLogView.h"
 #import "TVCMainWindowAppearance.h"
 #import "TVCMainWindowPrivate.h"
@@ -270,9 +270,9 @@ NSComparisonResult sortSubviews(TVCMainWindowChannelViewSubview *firstView,
 	[mainWindow channelViewSelectionChangeTo:newItem];
 }
 
-- (TVCLogView *)backingViewForItem:(IRCTreeItem *)item
+- (nullable TVCLogView *)backingViewForItem:(IRCTreeItem *)item
 {
-	return item.viewController.backingView;
+	return [item.viewController ensureBackingViewLoaded];
 }
 
 - (TVCMainWindowChannelViewSubview *)subviewForItem:(IRCTreeItem *)item

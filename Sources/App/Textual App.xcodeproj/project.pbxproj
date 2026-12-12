@@ -51,6 +51,9 @@
 		F10000000000000000000001 /* IRCTypingTracker.m in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000004 /* IRCTypingTracker.m */; };
 		F10000000000000000000003 /* IRCTypingTracker.m in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000004 /* IRCTypingTracker.m */; };
 		F10000000000000000000002 /* IRCTypingTrackerTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000006 /* IRCTypingTrackerTests.m */; };
+		F20000000000000000000001 /* TVCLogViewPoolPolicy.m in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000004 /* TVCLogViewPoolPolicy.m */; };
+		F20000000000000000000003 /* TVCLogViewPoolPolicy.m in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000004 /* TVCLogViewPoolPolicy.m */; };
+		F20000000000000000000002 /* TVCLogViewPoolPolicyTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000006 /* TVCLogViewPoolPolicyTests.m */; };
 		A10000000000000000000002 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* XCTest.framework */; };
 		4C06DF2A20EC49A60055D09A /* IRCCommandIndexLocalData.plist in Resources */ = {isa = PBXBuildFile; fileRef = 4C3153A020EB676400448776 /* IRCCommandIndexLocalData.plist */; };
 		4C06DF2B20EC49A60055D09A /* IRCCommandIndexRemoteData.plist in Resources */ = {isa = PBXBuildFile; fileRef = 4C31539F20EB676400448776 /* IRCCommandIndexRemoteData.plist */; };
@@ -1469,6 +1472,9 @@
 		F10000000000000000000004 /* IRCTypingTracker.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Classes/IRC/IRCTypingTracker.m; sourceTree = "<group>"; };
 		F10000000000000000000005 /* IRCTypingTracker.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Classes/Headers/IRCTypingTracker.h; sourceTree = "<group>"; };
 		F10000000000000000000006 /* IRCTypingTrackerTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = IRCTypingTrackerTests.m; sourceTree = "<group>"; };
+		F20000000000000000000004 /* TVCLogViewPoolPolicy.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Classes/Views/Channel View/TVCLogViewPoolPolicy.m"; sourceTree = "<group>"; };
+		F20000000000000000000005 /* TVCLogViewPoolPolicy.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Classes/Headers/TVCLogViewPoolPolicy.h; sourceTree = "<group>"; };
+		F20000000000000000000006 /* TVCLogViewPoolPolicyTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TVCLogViewPoolPolicyTests.m; sourceTree = "<group>"; };
 		A10000000000000000000004 /* TextualCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TextualCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000005 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
 		4C06E13A20EC4AC40055D09A /* en */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = en; path = en.lproj/TDCServerPropertiesSheet.xib; sourceTree = "<group>"; };
@@ -3632,6 +3638,7 @@
 			isa = PBXGroup;
 			children = (
 				F10000000000000000000006 /* IRCTypingTrackerTests.m */,
+				F20000000000000000000006 /* TVCLogViewPoolPolicyTests.m */,
 				E10000000000000000000003 /* TLONotificationControllerIntegrationTests.m */,
 				D10000000000000000000006 /* TXNotificationEventPolicyTests.m */,
 				C10000000000000000000003 /* TVCLogMessagePresentationTests.m */,
@@ -4776,6 +4783,7 @@
 				D10000000000000000000002 /* TXNotificationEventPolicyTests.m in Sources */,
 				E10000000000000000000001 /* TLONotificationControllerIntegrationTests.m in Sources */,
 				F10000000000000000000002 /* IRCTypingTrackerTests.m in Sources */,
+				F20000000000000000000002 /* TVCLogViewPoolPolicyTests.m in Sources */,
 				A60000000000000000000001 /* IRCConnectionEncodingTests.m in Sources */,
 				A70000000000000000000001 /* IRCIsonTransportMockTests.m in Sources */,
 				A90000000000000000000003 /* IRCMonitorReplyTests.m in Sources */,
@@ -4869,6 +4877,7 @@
 				4C06E5C820EC553A0055D09A /* IRCClient.m in Sources */,
 				D10000000000000000000001 /* TXNotificationEventPolicy.m in Sources */,
 				F10000000000000000000001 /* IRCTypingTracker.m in Sources */,
+				F20000000000000000000001 /* TVCLogViewPoolPolicy.m in Sources */,
 				4C06E5C920EC553A0055D09A /* IRCClientConfig.m in Sources */,
 				4C06E5CA20EC553A0055D09A /* IRCClientRequestedCommands.m in Sources */,
 				4C06E5CB20EC553A0055D09A /* IRCCommandIndex.m in Sources */,
@@ -4993,6 +5002,7 @@
 				A20000000000000000000002 /* IRCIsonBatcher.m in Sources */,
 				D10000000000000000000003 /* TXNotificationEventPolicy.m in Sources */,
 				F10000000000000000000003 /* IRCTypingTracker.m in Sources */,
+				F20000000000000000000003 /* TVCLogViewPoolPolicy.m in Sources */,
 				4C06E63820EC55B90055D09A /* TXAppearance.m in Sources */,
 				4C06E63920EC55B90055D09A /* TXApplication.m in Sources */,
 				4C06E63A20EC55B90055D09A /* TXGlobalModels.m in Sources */,
