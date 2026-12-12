@@ -28,6 +28,26 @@
 	XCTAssertNil([IRCTypingTracker formattedTagMessageCommandForState:IRCTypingStateActive target:@""]);
 }
 
+/* Regression: the input field hands user text to the /typing slash-command check
+ as an NSAttributedString. That check runs NSString-only selectors, so an
+ NSAttributedString used to raise and silently abort every send and command.
+ plainInputStringForSlashCommand: must coerce any input to a real NSString. */
+- (void)testPlainInputStringForSlashCommandCoercesInputSafely
+{
+	NSAttributedString *attributed = [[NSAttributedString alloc] initWithString:@"/typing send on"];
+	NSString *fromAttributed = [IRCTypingTracker plainInputStringForSlashCommand:attributed];
+
+	XCTAssertEqualObjects(fromAttributed, @"/typing send on");
+	XCTAssertTrue([fromAttributed isKindOfClass:[NSString class]]);
+	XCTAssertFalse([fromAttributed isKindOfClass:[NSAttributedString class]]);
+	/* The exact selector that used to raise on an NSAttributedString. */
+	XCTAssertNoThrow([fromAttributed stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]);
+
+	XCTAssertEqualObjects([IRCTypingTracker plainInputStringForSlashCommand:@"hola `foo`"], @"hola `foo`");
+	XCTAssertEqualObjects([IRCTypingTracker plainInputStringForSlashCommand:nil], @"");
+	XCTAssertEqualObjects([IRCTypingTracker plainInputStringForSlashCommand:(id)@42], @"");
+}
+
 - (void)testIncomingActiveAndPausedExpiryTimeouts
 {
 	IRCTypingTracker *tracker = [IRCTypingTracker new];

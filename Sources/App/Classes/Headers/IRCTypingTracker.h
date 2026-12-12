@@ -57,6 +57,12 @@ FOUNDATION_EXPORT NSTimeInterval const IRCTypingPausedThrottleInterval; // 30.0s
 + (nullable NSString *)formattedTagMessageCommandForState:(IRCTypingState)state target:(NSString *)target;
 + (BOOL)inputTextEligibleForTypingIndicator:(nullable NSString *)inputText;
 
+/* Coerce a user-input value (which may be an NSAttributedString coming from the
+ input field, an NSString, or nil) into a plain NSString safe to run NSString
+ methods on. Never returns nil. Used so the /typing slash-command check never
+ messages an NSAttributedString with an NSString-only selector. */
++ (NSString *)plainInputStringForSlashCommand:(nullable id)input;
+
 /* Incoming state (ephemeral, per target) */
 - (BOOL)recordIncomingState:(IRCTypingState)state
 				 fromSender:(NSString *)senderNickname
