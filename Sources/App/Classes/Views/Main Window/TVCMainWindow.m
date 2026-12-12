@@ -1351,7 +1351,18 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 		return;
 	}
 
-	if ([self handleTypingSlashCommand:stringValue]) {
+	/* interceptUserInput: returns id — in practice the input field's
+	 NSAttributedString. handleTypingSlashCommand: expects an NSString and calls
+	 stringByTrimmingCharactersInSet:, which an NSAttributedString does not respond
+	 to (it would raise and silently abort the whole send). Pass a plain string to
+	 the slash-command check, but keep the original (possibly attributed) value for
+	 the real send so formatting is preserved. */
+	NSString *plainStringValue =
+		([stringValue isKindOfClass:[NSAttributedString class]]
+			? [(NSAttributedString *)stringValue string]
+			: stringValue);
+
+	if ([self handleTypingSlashCommand:plainStringValue]) {
 		return;
 	}
 
