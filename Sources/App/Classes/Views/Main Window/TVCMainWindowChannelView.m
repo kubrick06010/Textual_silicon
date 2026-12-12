@@ -41,7 +41,7 @@
 #import "TPCThemeController.h"
 #import "TPCTheme.h"
 #import "IRCTreeItem.h"
-#import "TVCLogController.h"
+#import "TVCLogControllerPrivate.h"
 #import "TVCLogView.h"
 #import "TVCMainWindowAppearance.h"
 #import "TVCMainWindowPrivate.h"
