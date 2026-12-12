@@ -252,6 +252,8 @@ typedef NS_ENUM(NSUInteger, TVCLogMessagePresentationStyle) {
 + (BOOL)webKit2ProcessPoolSizeLimited;
 + (BOOL)webKit2PreviewLinks;
 
++ (BOOL)siliconConversationEnhancements;
+
 + (NSString *)themeName;
 + (NSString *)themeNameDefault;
 

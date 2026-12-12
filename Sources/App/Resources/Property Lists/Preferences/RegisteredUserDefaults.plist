@@ -19,6 +19,8 @@
 	</array>
 	<key>NSWindowAutosaveFrameMovesToActiveDisplay</key>
 	<false/>
+	<key>Silicon Conversation Enhancements</key>
+	<true/>
 	<key>WebKitDeveloperExtras</key>
 	<true/>
 	<key>__uniquePageGroupID-1.WebKit2ScrollAnimatorEnabled</key>

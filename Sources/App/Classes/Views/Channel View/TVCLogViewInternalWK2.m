@@ -55,6 +55,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface TVCLogViewInternalWK2 ()
 @property (nonatomic, assign) BOOL t_observingLoadingProperty;
+
++ (nullable NSString *)_t_siliconConversationEnhancementsScript;
 @end
 
 @implementation TVCLogViewInternalWK2
@@ -133,10 +135,42 @@ static NSUInteger _numberOfViews = 0;
 		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"topicBarDoubleClicked"];
 		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"finishedLayingOutView"];
 
+		if ([TPCPreferences siliconConversationEnhancements]) {
+			NSString *siliconScript = [self _t_siliconConversationEnhancementsScript];
+
+			if (siliconScript.length > 0) {
+				WKUserScript *siliconUserScript =
+				[[WKUserScript alloc] initWithSource:siliconScript
+									   injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+									forMainFrameOnly:YES];
+
+				[_sharedUserContentController addUserScript:siliconUserScript];
+			}
+		}
+
 		_sharedWebViewConfiguration.userContentController = _sharedUserContentController;
 
 		_sharedWebPolicy = [TVCLogPolicy new];
 	});
+}
+
+/* Theme-agnostic conversation enhancements injected over any active style.
+ Source of truth: Resources/Styling/JavaScript/Silicon/siliconEnhancements.js
+ (also unit-tested headlessly). Returns nil when disabled or unreadable, in
+ which case nothing is injected and rendering is unaffected. */
++ (nullable NSString *)_t_siliconConversationEnhancementsScript
+{
+	NSURL *scriptURL = [[NSBundle mainBundle] URLForResource:@"siliconEnhancements"
+											   withExtension:@"js"
+												subdirectory:@"JavaScript/Silicon"];
+
+	if (scriptURL == nil) {
+		return nil;
+	}
+
+	return [NSString stringWithContentsOfURL:scriptURL
+									encoding:NSUTF8StringEncoding
+									   error:NULL];
 }
 
 + (void)constructProcessPool
