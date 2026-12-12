@@ -51,10 +51,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 #define _maximumProcessCount			8
-#define _maximumViewInstances			50
 
 @interface TVCLogViewInternalWK2 ()
 @property (nonatomic, assign) BOOL t_observingLoadingProperty;
+@property (nonatomic, assign) BOOL t_handledTerminationWithReason;
 
 + (nullable NSString *)_t_siliconConversationEnhancementsScript;
 @end
@@ -66,8 +66,6 @@ static WKUserContentController *_sharedUserContentController = nil;
 static WKWebViewConfiguration *_sharedWebViewConfiguration = nil;
 static TVCLogPolicy *_sharedWebPolicy = nil;
 static TVCLogScriptEventSink *_sharedWebViewScriptSink = nil;
-static BOOL _safeToUseWebKit2 = YES;
-static NSUInteger _numberOfViews = 0;
 
 #pragma mark -
 #pragma mark Factory
@@ -216,9 +214,6 @@ create_normal_pool:
 	if ((self = [self initWithFrame:NSZeroRect configuration:_sharedWebViewConfiguration])) {
 		[self constructWebViewWithHostView:hostView];
 
-		// It's not critical that this is thread safe
-		_numberOfViews += 1;
-
 		return self;
 	}
 
@@ -238,6 +233,10 @@ create_normal_pool:
 
 	self.allowsLinkPreview = [TPCPreferences webKit2PreviewLinks];
 
+	if (@available(macOS 13.3, *)) {
+		self.inspectable = YES;
+	}
+
 	self.customUserAgent = TVCLogViewCommonUserAgentString;
 
 	self.navigationDelegate = (id)self;
@@ -247,8 +246,6 @@ create_normal_pool:
 
 - (void)dealloc
 {
-	_numberOfViews -= 1;
-
 	self.navigationDelegate = nil;
 
 	self.UIDelegate = nil;
@@ -261,16 +258,10 @@ create_normal_pool:
 
 + (BOOL)t_safeToUse
 {
-	/* June 2024: WebKit2 was enabled by default for beta update users.
-	 One user who is in 200+ channels managed to enter WK2 into an endless
-	 termination loop. Probably resource exhaustion. I am still investigating
-	 the underlying cause of that. But given the extremes of the situation,
-	 this temporary fix may just end up being a permanent one. */
-	if (_numberOfViews > _maximumViewInstances) {
-		return NO;
-	}
-
-	return _safeToUseWebKit2;
+	/* Active WKWebView instances are bounded by TVCLogController's lazy LRU pool
+	 and WebContent terminations are handled with backoff/cooldown. WebKit2 is now
+	 always eligible unless explicitly disabled via UsesWebKit2WhenAvailable. */
+	return YES;
 }
 
 #pragma mark -
@@ -341,30 +332,14 @@ create_normal_pool:
 {
 	NSParameterAssert(searchString != nil);
 
-	_WKFindOptions findOptions = (_WKFindOptionsCaseInsensitive	| _WKFindOptionsShowOverlay	| _WKFindOptionsShowFindIndicator | _WKFindOptionsWrapAround);
+	WKFindConfiguration *configuration = [WKFindConfiguration new];
+	configuration.caseSensitive = NO;
+	configuration.wraps = YES;
+	configuration.backwards = (movingForward == NO);
 
-	if (movingForward == NO) {
-		findOptions |= _WKFindOptionsBackwards;
-	}
-
-	SEL selector = @selector(_findString:options:maxCount:);
-
-	if ([self respondsToSelector:selector]) {
-		NSMethodSignature *signature = [self methodSignatureForSelector:selector];
-
-		NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
-
-		[invocation setTarget:self];
-		[invocation setSelector:selector];
-
-		[invocation setArgument:&searchString atIndex:2];
-		[invocation setArgument:&findOptions atIndex:3];
-
-		NSUInteger one = 1;
-		[invocation setArgument:&one atIndex:4];
-
-		[invocation invoke];
-	}
+	[self findString:searchString withConfiguration:configuration completionHandler:^(WKFindResult *result) {
+		(void)result;
+	}];
 }
 
 - (void)startObservingLoadingProperty
@@ -522,6 +497,13 @@ TEXTUAL_IGNORE_WEBKIT_DEPRECATIONS_END
 {
 	NSParameterAssert(webView == self);
 
+	self.t_handledTerminationWithReason = YES;
+
+	__weak typeof(self) weakSelf = self;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		weakSelf.t_handledTerminationWithReason = NO;
+	});
+
 	switch (reason) {
 		case _WKProcessTerminationReasonExceededMemoryLimit:
 			LogToConsoleError("WebView [%{public}@] terminated due to memory limit", self.description);
@@ -567,6 +549,10 @@ TEXTUAL_IGNORE_WEBKIT_DEPRECATIONS_END
 	NSParameterAssert(webView == self);
 
 	LogToConsoleDebug("WebView [%{public}@] terminated", self.description);
+
+	if (self.t_handledTerminationWithReason == NO) {
+		[self webViewClosedUnexpectedly];
+	}
 }
 
 - (void)observeValueForKeyPath:(nullable NSString *)keyPath ofObject:(nullable id)object change:(nullable NSDictionary<NSString *, id> *)change context:(nullable void *)context
