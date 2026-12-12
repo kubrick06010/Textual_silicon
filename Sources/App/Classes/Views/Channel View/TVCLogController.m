@@ -64,6 +64,7 @@
 #import "TVCLogControllerOperationQueuePrivate.h"
 #import "TVCMainWindowPrivate.h"
 #import "TVCLogControllerPrivate.h"
+#import "../../Headers/TVCLogViewPoolPolicy.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -96,7 +97,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) TVCLogLine *lastLine;
 @property (nonatomic, strong) NSMutableArray<NSString *> *highlightedLineNumbers;
 @property (nonatomic, strong) NSCache *jumpToLineCallbacks;
-@property (nonatomic, strong, readwrite) TVCLogView *backingView;
+@property (atomic, strong, nullable, readwrite) TVCLogView *backingView;
+@property (nonatomic, assign) BOOL hasDormantLinesInSession;
+@property (nonatomic, assign) NSTimeInterval sessionStartTimestamp;
 @property (weak, readonly) IRCTreeItem *associatedItem;
 @property (nonatomic, weak, readwrite) IRCClient *associatedClient;
 @property (nonatomic, weak, readwrite) IRCChannel *associatedChannel;
@@ -147,6 +150,108 @@ static void TVCLogControllerRetainBackingViewUntilCurrentTransactionCompletes(TV
 		 callback target from the menu action that removes a channel. */
 		(void)backingView;
 	}];
+}
+
+static TVCLogViewPoolPolicy *TVCLogControllerSharedViewPoolPolicy(void)
+{
+	static TVCLogViewPoolPolicy *policy = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		policy = [[TVCLogViewPoolPolicy alloc] initWithMaximumActiveViews:24];
+	});
+
+	return policy;
+}
+
+static NSMapTable<NSString *, TVCLogController *> *TVCLogControllerActiveControllersTable(void)
+{
+	static NSMapTable<NSString *, TVCLogController *> *table = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		table = [NSMapTable strongToWeakObjectsMapTable];
+	});
+
+	return table;
+}
+
+static dispatch_queue_t TVCLogControllerDormantPrintQueue(void)
+{
+	static dispatch_queue_t queue = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		queue = dispatch_queue_create("com.kubrick06010.textual-silicon.dormant-print", DISPATCH_QUEUE_SERIAL);
+	});
+
+	return queue;
+}
+
+static void TVCLogControllerRemoveFromPool(TVCLogController *controller)
+{
+	NSString *identifier = controller.uniqueIdentifier;
+
+	if (identifier.length == 0) {
+		return;
+	}
+
+	[TVCLogControllerSharedViewPoolPolicy() removeViewWithIdentifier:identifier];
+	[TVCLogControllerActiveControllersTable() removeObjectForKey:identifier];
+}
+
+static void TVCLogControllerTouchAndEvictPool(TVCLogController *controller)
+{
+	NSString *identifier = controller.uniqueIdentifier;
+
+	if (identifier.length == 0) {
+		return;
+	}
+
+	TVCLogViewPoolPolicy *policy = TVCLogControllerSharedViewPoolPolicy();
+	NSMapTable<NSString *, TVCLogController *> *table = TVCLogControllerActiveControllersTable();
+
+	[table setObject:controller forKey:identifier];
+	[policy touchViewWithIdentifier:identifier];
+
+	NSMutableSet<NSString *> *pinned = [NSMutableSet setWithObject:identifier];
+	NSMutableArray<NSString *> *staleIdentifiers = [NSMutableArray new];
+
+	for (NSString *activeID in policy.activeViewIdentifiers) {
+		TVCLogController *candidate = [table objectForKey:activeID];
+
+		if (candidate == nil || candidate.backingView == nil) {
+			[staleIdentifiers addObject:activeID];
+
+			continue;
+		}
+
+		if (candidate == controller ||
+			candidate.visible ||
+			candidate.encrypted ||
+			candidate.associatedChannel.isUtility ||
+			candidate.reloadingHistory ||
+			candidate.reloadingTheme)
+		{
+			[pinned addObject:activeID];
+		}
+	}
+
+	for (NSString *staleID in staleIdentifiers) {
+		[policy removeViewWithIdentifier:staleID];
+		[table removeObjectForKey:staleID];
+	}
+
+	NSArray<NSString *> *evictable = [policy evictableIdentifiersWithPinnedIdentifiers:pinned];
+
+	for (NSString *evictID in evictable) {
+		TVCLogController *victim = [table objectForKey:evictID];
+
+		[policy removeViewWithIdentifier:evictID];
+		[table removeObjectForKey:evictID];
+
+		[victim evictBackingViewForMemoryManagement];
+	}
 }
 
 BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
@@ -240,6 +345,8 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	self.encrypted = self.associatedChannel.encryptionStateIsEncrypted;
 #endif
 
+	self.sessionStartTimestamp = [NSDate timeIntervalSince1970];
+
 	self.highlightedLineNumbers	= [NSMutableArray new];
 
 	self.jumpToLineCallbacks = [NSCache new];
@@ -250,6 +357,8 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	self.terminating = YES;
 
 	self.loaded = NO;
+
+	TVCLogControllerRemoveFromPool(self);
 
 	TVCLogView *backingView = self.backingView;
 
@@ -289,11 +398,79 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 #pragma mark -
 #pragma mark Create View
 
+- (void)setEncrypted:(BOOL)encrypted
+{
+	if (self->_encrypted == encrypted) {
+		return;
+	}
+
+	self->_encrypted = encrypted;
+
+	if (encrypted && self.backingView == nil && self.terminating == NO) {
+		XRPerformBlockAsynchronouslyOnMainQueue(^{
+			[self ensureBackingViewLoaded];
+		});
+	}
+}
+
 - (void)setUp
 {
-	[self buildBackingView];
+	/* Materialize backing web views lazily when a channel becomes visible so
+	 sessions with 50-200+ channels do not spawn a WKWebView per channel at launch.
+	 Encrypted and utility channels do not replay from the historic log, so keep
+	 them materialized. */
+	if (self.encrypted || self.associatedChannel.isUtility) {
+		[self ensureBackingViewLoaded];
+	}
+}
 
-	[self loadInitialDocument];
+- (nullable TVCLogView *)ensureBackingViewLoaded
+{
+	if (self.terminating) {
+		return nil;
+	}
+
+	if (self.backingView == nil) {
+		[self buildBackingView];
+
+		[self loadInitialDocument];
+	}
+
+	TVCLogControllerTouchAndEvictPool(self);
+
+	return self.backingView;
+}
+
+- (void)evictBackingViewForMemoryManagement
+{
+	if (self.terminating ||
+		self.visible ||
+		self.encrypted ||
+		self.associatedChannel.isUtility ||
+		self.reloadingHistory ||
+		self.reloadingTheme ||
+		self.backingView == nil)
+	{
+		return;
+	}
+
+	[self.printingQueue cancelOperationsForViewController:self];
+
+	TVCLogView *backingView = self.backingView;
+
+	self.loaded = NO;
+	self.historyLoaded = NO;
+	self.historyLoadedForFirstTime = YES;
+	self.reloadingHistory = NO;
+	self.activeLineCount = 0;
+
+	self.backingView = nil;
+
+	[backingView stopLoading];
+
+	if (backingView.isUsingWebKit2) {
+		TVCLogControllerRetainBackingViewUntilCurrentTransactionCompletes(backingView);
+	}
 }
 
 - (void)buildBackingView
@@ -439,7 +616,7 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 {
 	NSParameterAssert(function != nil);
 
-	if (self.terminating) {
+	if (self.terminating || self.backingView == nil) {
 		return;
 	}
 
@@ -484,7 +661,7 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 - (void)setTopic:(nullable NSString *)topic
 {
-	if (self.terminating) {
+	if (self.terminating || self.backingView == nil) {
 		return;
 	}
 
@@ -531,6 +708,10 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 - (void)mark
 {
+	if (self.terminating || self.backingView == nil) {
+		return;
+	}
+
 	TVCLogControllerPrintingBlock operationBlock = ^(id operation) {
 		NSString *markTemplate = [TVCLogRenderer renderTemplateNamed:@"historyIndicator"];
 
@@ -655,18 +836,24 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	IRCChannel *channel = self.associatedChannel;
 
+	BOOL shouldSkipPreviousSessionHistory =
+		(firstTimeLoadingHistory &&
+		 [TPCPreferences reloadScrollbackOnLaunch] == NO) ||
+		(firstTimeLoadingHistory &&
+		 channel.isPrivateMessage &&
+		 [TPCPreferences rememberServerListQueryStates] == NO);
+
+	BOOL hasDormantLinesInSession = self.hasDormantLinesInSession;
+
 	if (
 		/* 1 */ self.encrypted ||
-		/* 2 */ (firstTimeLoadingHistory &&
-				 [TPCPreferences reloadScrollbackOnLaunch] == NO) ||
-		/* 3 */  channel.isUtility ||
-		/* 4 */ (firstTimeLoadingHistory &&
-				 channel.isPrivateMessage &&
-				 [TPCPreferences rememberServerListQueryStates] == NO))
+		/* 2 */ channel.isUtility ||
+		/* 3 */ (shouldSkipPreviousSessionHistory && hasDormantLinesInSession == NO))
 	{
 		self.historyLoadedForFirstTime = YES;
 
 		self.historyLoaded = YES;
+		self.hasDormantLinesInSession = NO;
 
 		[self notifyViewFinishedLoadingHistory];
 
@@ -681,8 +868,24 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	self.reloadingHistory = YES;
 
+	NSTimeInterval sessionStartTimestamp = self.sessionStartTimestamp;
+
 	void (^reloadBlock)(NSArray *) = ^(NSArray<TVCLogLine *> *objects) {
-		TVCLogLine *lastLine = objects.lastObject;
+		NSArray<TVCLogLine *> *linesToRender = objects;
+
+		if (shouldSkipPreviousSessionHistory && hasDormantLinesInSession) {
+			NSMutableArray<TVCLogLine *> *sessionLines = [NSMutableArray arrayWithCapacity:objects.count];
+
+			for (TVCLogLine *line in objects) {
+				if (line.receivedAt.timeIntervalSince1970 >= sessionStartTimestamp) {
+					[sessionLines addObject:line];
+				}
+			}
+
+			linesToRender = sessionLines;
+		}
+
+		TVCLogLine *lastLine = linesToRender.lastObject;
 
 		/* Only assign lastLine to self if there is none because
 		 if we do it when there is some, then there will be a big
@@ -697,12 +900,13 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 			self.newestLineNumberFromPreviousSession = newestLineNumber;
 		}
 
-		[self reloadOldLines:objects isReload:(firstTimeLoadingHistory == NO)];
+		[self reloadOldLines:linesToRender isReload:(firstTimeLoadingHistory == NO || hasDormantLinesInSession)];
 
 		self.reloadingHistory = NO;
 
 		self.historyLoaded = YES;
 		self.historyLoadedForFirstTime = YES;
+		self.hasDormantLinesInSession = NO;
 
 		[self notifyViewFinishedLoadingHistory];
 
@@ -822,6 +1026,8 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 - (void)notifyDidBecomeVisible /* When the view is switched to */
 {
+	[self ensureBackingViewLoaded];
+
 	[self _evaluateFunction:@"_Textual.notifyDidBecomeVisible" withArguments:nil];
 
 	[self maybeReloadHistory];
@@ -1110,6 +1316,14 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	self.historyLoaded = NO;
 
+	if (self.backingView == nil) {
+		if (clearWithReset) {
+			self.hasDormantLinesInSession = NO;
+		}
+
+		return;
+	}
+
 	if (self.backingView.isUsingWebKit2 != [TVCLogView webKit2Enabled]) {
 		[self rebuildBackingView];
 	}
@@ -1315,6 +1529,104 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	TVCLogLine *previousLine = self.lastLine;
 
 	self.lastLine = logLine;
+
+	BOOL requiresMaterializedView = (self.encrypted || self.associatedChannel.isUtility);
+
+	if (requiresMaterializedView && self.backingView == nil) {
+		XRPerformBlockSynchronouslyOnMainQueue(^{
+			[self ensureBackingViewLoaded];
+		});
+	}
+
+	if (self.backingView == nil && requiresMaterializedView == NO) {
+		dispatch_async(TVCLogControllerDormantPrintQueue(), ^{
+			if (self.terminating) {
+				return;
+			}
+
+			NSDictionary<NSString *, id> *resultInfo = nil;
+
+			NSString *html = [self renderLogLine:logLine previousLine:previousLine resultInfo:&resultInfo];
+
+			if (html == nil) {
+				LogToConsoleError("Failed to render dormant log line %{public}@", logLine.description);
+
+				return;
+			}
+
+			NSString *lineNumber = logLine.uniqueIdentifier;
+			NSSet<IRCChannelUser *> *listOfUsers = resultInfo[TVCLogRendererResultsListOfUsersFoundAttribute];
+			BOOL processInlineMedia = [resultInfo boolForKey:@"processInlineMedia"];
+			BOOL highlighted = [resultInfo boolForKey:TVCLogRendererResultsKeywordMatchFoundAttribute];
+			THOPluginDidPostNewMessageConcreteObject *pluginObject = resultInfo[@"pluginConcreteObject"];
+
+			XRPerformBlockAsynchronouslyOnMainQueue(^{
+				if (self.terminating) {
+					return;
+				}
+
+				if (self.oldestLineNumber == nil) {
+					self.oldestLineNumber = lineNumber;
+				}
+
+				self.newestLineNumber = lineNumber;
+
+				IRCClient *client = self.associatedClient;
+				IRCChannel *channel = self.associatedChannel;
+
+				if (highlighted) {
+					@synchronized(self.highlightedLineNumbers) {
+						[self.highlightedLineNumbers addObject:lineNumber];
+					}
+
+					[client cacheHighlightInChannel:channel withLogLine:logLine];
+				}
+
+				if (pluginObject) {
+					[THOPluginDispatcher enqueueDidPostNewMessage:pluginObject];
+				}
+
+				[TVCLogControllerHistoricLogSharedInstance() writeNewEntryWithLogLine:logLine forItem:self.associatedItem];
+
+				self.hasDormantLinesInSession = YES;
+
+				if (self.backingView != nil && self.loaded && self.historyLoaded) {
+					[self appendToDocumentBody:html withLineNumbers:@[lineNumber]];
+
+					if (processInlineMedia) {
+						NSArray<AHHyperlinkScannerResult *> *listOfLinks = resultInfo[TVCLogRendererResultsListOfLinksInBodyAttribute];
+
+						[self processInlineMedia:listOfLinks atLineNumber:lineNumber];
+					}
+
+					[self.backingView redrawViewIfNeeded];
+				}
+
+				if (logLine.memberType == TVCLogLineMemberTypeLocalUser) {
+					[listOfUsers.allObjects makeObjectsPerformSelector:@selector(outgoingConversation)];
+				} else {
+					[listOfUsers.allObjects makeObjectsPerformSelector:@selector(conversation)];
+				}
+
+				if (completionBlock == nil) {
+					return;
+				}
+
+				TVCLogControllerPrintOperationContext *contextObject =
+				[TVCLogControllerPrintOperationContext new];
+
+				contextObject.client = client;
+				contextObject.channel = channel;
+				contextObject.highlight = highlighted;
+				contextObject.logLine = logLine;
+				contextObject.lineNumber = lineNumber;
+
+				completionBlock(contextObject);
+			});
+		});
+
+		return;
+	}
 
 	TVCLogControllerPrintingBlock printBlock = ^(id operation) {
 		NSDictionary<NSString *, id> *resultInfo = nil;
@@ -1823,7 +2135,51 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 - (void)logViewWebViewClosedUnexpectedly
 {
-	[self clearBackingView];
+	if (self.terminating) {
+		return;
+	}
+
+	if (self.visible == NO && self.encrypted == NO && self.associatedChannel.isUtility == NO) {
+		TVCLogControllerRemoveFromPool(self);
+
+		[self evictBackingViewForMemoryManagement];
+
+		return;
+	}
+
+	NSTimeInterval backoffInterval = 0.0;
+
+	TVCLogViewTerminationRecoveryAction action =
+	[TVCLogControllerSharedViewPoolPolicy() recordProcessTerminationAtTimestamp:[NSDate timeIntervalSince1970]
+																backoffInterval:&backoffInterval];
+
+	if (action == TVCLogViewTerminationRecoveryActionCooldown) {
+		LogToConsoleError("WebContent process terminated repeatedly for %{public}@; pausing automatic reload to avoid a termination loop", self.uniqueIdentifier);
+
+		return;
+	}
+
+	self.historyLoadedForFirstTime = YES;
+
+	if (action == TVCLogViewTerminationRecoveryActionReloadImmediate || backoffInterval <= 0.0) {
+		[self clearWithReset:NO];
+
+		return;
+	}
+
+	LogToConsoleInfo("Scheduling WebView recovery for %{public}@ in %.1f seconds", self.uniqueIdentifier, backoffInterval);
+
+	__weak typeof(self) weakSelf = self;
+
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(backoffInterval * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		__strong typeof(weakSelf) strongSelf = weakSelf;
+
+		if (strongSelf == nil || strongSelf.terminating || strongSelf.backingView == nil) {
+			return;
+		}
+
+		[strongSelf clearWithReset:NO];
+	});
 }
 
 - (void)logViewWebViewKeyDown:(NSEvent *)e

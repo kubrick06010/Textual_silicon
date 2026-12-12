@@ -270,9 +270,9 @@ NSComparisonResult sortSubviews(TVCMainWindowChannelViewSubview *firstView,
 	[mainWindow channelViewSelectionChangeTo:newItem];
 }
 
-- (TVCLogView *)backingViewForItem:(IRCTreeItem *)item
+- (nullable TVCLogView *)backingViewForItem:(IRCTreeItem *)item
 {
-	return item.viewController.backingView;
+	return [item.viewController ensureBackingViewLoaded];
 }
 
 - (TVCMainWindowChannelViewSubview *)subviewForItem:(IRCTreeItem *)item

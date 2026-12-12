@@ -549,10 +549,8 @@ TEXTUAL_IGNORE_WEBKIT_DEPRECATIONS_END
 		return;
 	}
 
-	LogToConsoleError("A WebKit process terminated for a reason not understood. Disabling WebKit2 until relaunch.");
+	LogToConsoleError("A WebKit2 content process terminated unexpectedly; delegating controlled recovery to view controller.");
 	LogStackTrace();
-
-	_safeToUseWebKit2 = NO;
 
 	[self webViewClosedUnexpectedly];
 }
