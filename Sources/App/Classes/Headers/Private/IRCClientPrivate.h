@@ -44,14 +44,15 @@ NS_ASSUME_NONNULL_BEGIN
 @class TLOSpokenNotification;
 @class IRCAddressBookUserTrackingContainer, IRCTimedCommand, IRCUserMutable;
 
-enum {
-	ClientIRCv3SupportedCapabilitySASLGeneric			= 1 << 22,
-	ClientIRCv3SupportedCapabilitySASLPlainText			= 1 << 23, // YES if SASL=plain CAP is supported
-	ClientIRCv3SupportedCapabilitySASLExternal			= 1 << 24, // YES if SASL=external CAP is supported
-	ClientIRCv3SupportedCapabilityZNCServerTime			= 1 << 25, // YES if the ZNC vendor specific CAP supported
-	ClientIRCv3SupportedCapabilityZNCServerTimeISO		= 1 << 26, // YES if the ZNC vendor specific CAP supported
-	ClientIRCv3SupportedCapabilityZNCPlaybackModule		= 1 << 27, // YES if the ZNC vendor specific CAP supported
-	ClientIRCv3SupportedCapabilityPlanioPlayback		= 1 << 28  // YES if the plan.io vendor specific CAP supported.
+enum : NSUInteger {
+	ClientIRCv3SupportedCapabilitySASLGeneric			= 1UL << 22,
+	ClientIRCv3SupportedCapabilitySASLPlainText			= 1UL << 23, // YES if SASL=plain CAP is supported
+	ClientIRCv3SupportedCapabilitySASLExternal			= 1UL << 24, // YES if SASL=external CAP is supported
+	ClientIRCv3SupportedCapabilityZNCServerTime			= 1UL << 25, // YES if the ZNC vendor specific CAP supported
+	ClientIRCv3SupportedCapabilityZNCServerTimeISO		= 1UL << 26, // YES if the ZNC vendor specific CAP supported
+	ClientIRCv3SupportedCapabilityZNCPlaybackModule		= 1UL << 27, // YES if the ZNC vendor specific CAP supported
+	ClientIRCv3SupportedCapabilityPlanioPlayback		= 1UL << 28, // YES if the plan.io vendor specific CAP supported.
+	ClientIRCv3SupportedCapabilitySASLScramSHA256		= 1UL << 36  // YES if SASL=SCRAM-SHA-256 CAP is supported
 };
 
 @interface IRCClient ()
