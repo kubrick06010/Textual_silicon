@@ -682,4 +682,140 @@
 	XCTAssertEqual([tracker trackedMessageIdentifiersInTarget:@"#dev"].count, 0U);
 }
 
+#pragma mark - SASL Framing & SCRAM-SHA-256 (RFC 7677)
+
+- (void)testSASLChunkEncodingAndReassembly
+{
+	/* Empty payload emits single "+" */
+	XCTAssertEqualObjects(IRCv3EncodeSASLPayloadChunks([NSData data]), (@[@"+"]));
+
+	/* 300 raw bytes -> exactly 400 Base64 chars -> must append terminating "+" */
+	NSMutableData *exact300 = [NSMutableData dataWithLength:300];
+	memset(exact300.mutableBytes, 0x41, 300);
+	NSArray<NSString *> *exactChunks = IRCv3EncodeSASLPayloadChunks(exact300);
+	XCTAssertEqual(exactChunks.count, 2U);
+	XCTAssertEqual(exactChunks[0].length, 400U);
+	XCTAssertEqualObjects(exactChunks[1], @"+");
+
+	IRCv3SASLChunkBuffer *buffer = [IRCv3SASLChunkBuffer new];
+	NSData *decoded = nil;
+	BOOL hadError = NO;
+	XCTAssertFalse([buffer appendEncodedChunk:exactChunks[0] completePayloadData:&decoded error:&hadError]);
+	XCTAssertTrue([buffer appendEncodedChunk:exactChunks[1] completePayloadData:&decoded error:&hadError]);
+	XCTAssertFalse(hadError);
+	XCTAssertEqualObjects(decoded, exact300);
+
+	/* Username escaping per RFC 5802 */
+	XCTAssertEqualObjects(IRCv3EscapeSASLUsername(@"alice=bob,carol"), @"alice=3Dbob=2Ccarol");
+	XCTAssertNil(IRCv3EscapeSASLUsername(@""));
+	XCTAssertNil(IRCv3EscapeSASLUsername(@"bad\nuser"));
+}
+
+- (void)testSCRAMSHA256OfficialRFC7677TestVector
+{
+	/* Official RFC 7677 Section 3 test vector */
+	IRCv3SCRAMSHA256Session *session =
+		[[IRCv3SCRAMSHA256Session alloc] initWithUsername:@"user"
+												 password:@"pencil"
+											  clientNonce:@"rOprNGfwEbeRWgbNEkqO"];
+	XCTAssertNotNil(session);
+	XCTAssertEqual(session.state, IRCv3SCRAMStateInitial);
+
+	NSString *clientFirst = [session clientFirstMessage];
+	XCTAssertEqualObjects(clientFirst, @"n,,n=user,r=rOprNGfwEbeRWgbNEkqO");
+	XCTAssertEqual(session.state, IRCv3SCRAMStateAwaitingServerFirst);
+
+	NSString *serverFirst = @"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
+	NSString *clientFinal = [session processServerFirstMessage:serverFirst];
+	XCTAssertEqualObjects(clientFinal,
+						  @"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=");
+	XCTAssertEqual(session.state, IRCv3SCRAMStateAwaitingServerFinal);
+
+	NSString *serverFinal = @"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=";
+	XCTAssertTrue([session verifyServerFinalMessage:serverFinal]);
+	XCTAssertEqual(session.state, IRCv3SCRAMStateAuthenticated);
+}
+
+- (void)testSCRAMSHA256RejectsInvalidChallengesAndTamperedSignature
+{
+	/* Reject mismatched nonce prefix */
+	IRCv3SCRAMSHA256Session *s1 = [[IRCv3SCRAMSHA256Session alloc] initWithUsername:@"user" password:@"pencil" clientNonce:@"abc123"];
+	[s1 clientFirstMessage];
+	XCTAssertNil([s1 processServerFirstMessage:@"r=wrongprefix999,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"]);
+	XCTAssertEqual(s1.state, IRCv3SCRAMStateFailed);
+
+	/* Reject server nonce with no server entropy */
+	IRCv3SCRAMSHA256Session *s2 = [[IRCv3SCRAMSHA256Session alloc] initWithUsername:@"user" password:@"pencil" clientNonce:@"abc123"];
+	[s2 clientFirstMessage];
+	XCTAssertNil([s2 processServerFirstMessage:@"r=abc123,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"]);
+
+	/* Reject iterations below 4096 or above 1,000,000 */
+	IRCv3SCRAMSHA256Session *s3 = [[IRCv3SCRAMSHA256Session alloc] initWithUsername:@"user" password:@"pencil" clientNonce:@"abc123"];
+	[s3 clientFirstMessage];
+	XCTAssertNil([s3 processServerFirstMessage:@"r=abc123server,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=100"]);
+
+	IRCv3SCRAMSHA256Session *s4 = [[IRCv3SCRAMSHA256Session alloc] initWithUsername:@"user" password:@"pencil" clientNonce:@"abc123"];
+	[s4 clientFirstMessage];
+	XCTAssertNil([s4 processServerFirstMessage:@"r=abc123server,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=5000000"]);
+
+	/* Reject mandatory extension m= */
+	IRCv3SCRAMSHA256Session *s5 = [[IRCv3SCRAMSHA256Session alloc] initWithUsername:@"user" password:@"pencil" clientNonce:@"abc123"];
+	[s5 clientFirstMessage];
+	XCTAssertNil([s5 processServerFirstMessage:@"m=mandatory,r=abc123server,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"]);
+
+	/* Reject tampered server verifier */
+	IRCv3SCRAMSHA256Session *s6 = [[IRCv3SCRAMSHA256Session alloc] initWithUsername:@"user" password:@"pencil" clientNonce:@"rOprNGfwEbeRWgbNEkqO"];
+	[s6 clientFirstMessage];
+	XCTAssertNotNil([s6 processServerFirstMessage:@"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"]);
+	XCTAssertFalse([s6 verifyServerFinalMessage:@"v=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="]);
+	XCTAssertEqual(s6.state, IRCv3SCRAMStateFailed);
+}
+
+#pragma mark - Strict Transport Security (sts)
+
+- (void)testSTSPolicyParsingAndStoreLifecycle
+{
+	IRCv3STSPolicy *plainUpgrade = [IRCv3STSPolicy policyWithCapabilityValue:@"port=6697"];
+	XCTAssertNotNil(plainUpgrade);
+	XCTAssertEqual(plainUpgrade.port, 6697);
+	XCTAssertFalse(plainUpgrade.hasDuration);
+
+	IRCv3STSPolicy *securePolicy = [IRCv3STSPolicy policyWithCapabilityValue:@"duration=2592000,preload,unknown=value"];
+	XCTAssertNotNil(securePolicy);
+	XCTAssertEqual(securePolicy.port, 0);
+	XCTAssertTrue(securePolicy.hasDuration);
+	XCTAssertEqual(securePolicy.duration, 2592000ULL);
+	XCTAssertTrue(securePolicy.isPreload);
+
+	IRCv3STSPolicy *clearPolicy = [IRCv3STSPolicy policyWithCapabilityValue:@"duration=0"];
+	XCTAssertNotNil(clearPolicy);
+	XCTAssertTrue(clearPolicy.hasDuration);
+	XCTAssertEqual(clearPolicy.duration, 0ULL);
+
+	XCTAssertNil([IRCv3STSPolicy policyWithCapabilityValue:@"port=0"]);
+	XCTAssertNil([IRCv3STSPolicy policyWithCapabilityValue:@"port=70000"]);
+	XCTAssertNil([IRCv3STSPolicy policyWithCapabilityValue:@"preload"]);
+
+	IRCv3STSPolicyStore *store = [[IRCv3STSPolicyStore alloc] initWithUserDefaults:nil storageKey:nil];
+	NSTimeInterval t0 = 1700000000.0;
+
+	/* On secure connections, port= in capability is ignored; connectedPort is recorded */
+	IRCv3STSPolicy *both = [IRCv3STSPolicy policyWithCapabilityValue:@"port=9999,duration=3600"];
+	[store applyPolicy:both forSecureHostname:@"IRC.Libera.Chat" connectedPort:6697 atTimestamp:t0];
+
+	IRCv3STSCachedPolicy *active = [store activePolicyForHostname:@"irc.libera.chat" atTimestamp:(t0 + 100.0)];
+	XCTAssertNotNil(active);
+	XCTAssertEqual(active.port, 6697);
+	XCTAssertEqual(active.duration, 3600ULL);
+
+	/* Expires cleanly at t0 + 3600 */
+	XCTAssertNil([store activePolicyForHostname:@"irc.libera.chat" atTimestamp:(t0 + 3600.0)]);
+
+	/* Re-apply and clear via duration=0 */
+	[store applyPolicy:both forSecureHostname:@"irc.libera.chat" connectedPort:6697 atTimestamp:t0];
+	XCTAssertNotNil([store activePolicyForHostname:@"irc.libera.chat" atTimestamp:(t0 + 10.0)]);
+	[store applyPolicy:clearPolicy forSecureHostname:@"irc.libera.chat" connectedPort:6697 atTimestamp:(t0 + 20.0)];
+	XCTAssertNil([store activePolicyForHostname:@"irc.libera.chat" atTimestamp:(t0 + 20.0)]);
+}
+
 @end

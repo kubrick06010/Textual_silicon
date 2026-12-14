@@ -372,4 +372,90 @@ FOUNDATION_EXPORT NSUInteger const IRCv3ReactionTrackerDefaultCapacityPerTarget;
 - (void)resetAll;
 @end
 
+#pragma mark - IRCv3 SASL Framing & SCRAM-SHA-256 (RFC 7677)
+
+/* Splits raw SASL payload bytes into <= 400-byte Base64 AUTHENTICATE chunks,
+ * appending "+" when empty or when the final chunk is exactly 400 bytes. */
+FOUNDATION_EXPORT NSArray<NSString *> *IRCv3EncodeSASLPayloadChunks(NSData * _Nullable payloadData);
+
+/* Escapes a SASL username per RFC 5802 ('=' -> "=3D", ',' -> "=2C").
+ * Returns nil for empty strings or strings containing ASCII control characters. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3EscapeSASLUsername(NSString * _Nullable username);
+
+@interface IRCv3SASLChunkBuffer : NSObject
+/* Appends one AUTHENTICATE parameter chunk.
+ * Returns YES when the message is complete (outPayloadData populated, or outError set YES).
+ * Returns NO when more 400-byte chunks are expected. */
+- (BOOL)appendEncodedChunk:(NSString *)chunk
+	   completePayloadData:(NSData * _Nullable * _Nullable)outPayloadData
+					 error:(BOOL * _Nullable)outError;
+- (void)reset;
+@end
+
+typedef NS_ENUM(NSUInteger, IRCv3SCRAMState) {
+	IRCv3SCRAMStateInitial = 0,
+	IRCv3SCRAMStateAwaitingServerFirst,
+	IRCv3SCRAMStateAwaitingServerFinal,
+	IRCv3SCRAMStateAuthenticated,
+	IRCv3SCRAMStateFailed,
+};
+
+@interface IRCv3SCRAMSHA256Session : NSObject
+@property (readonly) IRCv3SCRAMState state;
+@property (readonly, copy) NSString *clientNonce;
+
+- (nullable instancetype)initWithUsername:(NSString *)username
+								 password:(NSString *)password;
+
+- (nullable instancetype)initWithUsername:(NSString *)username
+								 password:(NSString *)password
+							  clientNonce:(nullable NSString *)clientNonce NS_DESIGNATED_INITIALIZER;
+
+- (nullable NSString *)clientFirstMessage;
+- (nullable NSString *)processServerFirstMessage:(NSString *)serverFirstMessage;
+- (BOOL)verifyServerFinalMessage:(NSString *)serverFinalMessage;
+@end
+
+#pragma mark - IRCv3 Strict Transport Security (sts)
+
+@interface IRCv3STSPolicy : NSObject
+@property (readonly) uint16_t port;
+@property (readonly) BOOL hasDuration;
+@property (readonly) uint64_t duration;
+@property (readonly) BOOL isPreload;
+
++ (nullable instancetype)policyWithCapabilityValue:(nullable NSString *)capabilityValue;
+@end
+
+@interface IRCv3STSCachedPolicy : NSObject
+@property (readonly, copy) NSString *hostname;
+@property (readonly) uint16_t port;
+@property (readonly) uint64_t duration;
+@property (readonly) NSTimeInterval expiresAt;
+
+- (BOOL)isExpiredAtTimestamp:(NSTimeInterval)timestamp;
+@end
+
+FOUNDATION_EXPORT NSString * const IRCv3STSPolicyStoreUserDefaultsKey;
+
+@interface IRCv3STSPolicyStore : NSObject
++ (instancetype)sharedStore;
+
+- (instancetype)initWithUserDefaults:(nullable NSUserDefaults *)userDefaults
+						  storageKey:(nullable NSString *)storageKey NS_DESIGNATED_INITIALIZER;
+
+- (nullable IRCv3STSCachedPolicy *)activePolicyForHostname:(NSString *)hostname
+											   atTimestamp:(NSTimeInterval)timestamp;
+
+/* Per IRCv3 STS spec, policies are ONLY persisted when received over a secure TLS connection,
+ * using the currently connected TLS port (ignoring any port= key). duration=0 removes the policy. */
+- (void)applyPolicy:(IRCv3STSPolicy *)policy
+  forSecureHostname:(NSString *)hostname
+	  connectedPort:(uint16_t)connectedPort
+		atTimestamp:(NSTimeInterval)timestamp;
+
+- (void)removePolicyForHostname:(NSString *)hostname;
+- (void)resetAll;
+@end
+
 NS_ASSUME_NONNULL_END

@@ -91,7 +91,8 @@ typedef NS_OPTIONS(NSUInteger, ClientIRCv3SupportedCapability) {
 	ClientIRCv3SupportedCapabilityExtendedMonitor		= 1UL << 31, // YES if the extended-monitor CAP supported
 	ClientIRCv3SupportedCapabilityBotMode				= 1UL << 32, // YES if ISUPPORT BOT=<char> is advertised
 	ClientIRCv3SupportedCapabilityChatHistory			= 1UL << 33, // YES if draft/chathistory or chathistory CAP supported
-	ClientIRCv3SupportedCapabilityReadMarker			= 1UL << 34  // YES if draft/read-marker or read-marker CAP supported
+	ClientIRCv3SupportedCapabilityReadMarker			= 1UL << 34, // YES if draft/read-marker or read-marker CAP supported
+	ClientIRCv3SupportedCapabilitySTS					= 1UL << 35  // YES if IRCv3 sts policy is active on this connection
 };
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientConfigurationWasUpdatedNotification;

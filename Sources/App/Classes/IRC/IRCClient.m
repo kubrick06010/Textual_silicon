@@ -263,6 +263,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) IRCv3ReadMarkerTracker *readMarkerTracker;
 @property (nonatomic, strong) IRCv3ReactionTracker *reactionTracker;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCv3ReplyDraft *> *pendingReplyDraftsByChannelId;
+@property (nonatomic, strong, nullable) IRCv3SCRAMSHA256Session *saslScramSession;
+@property (nonatomic, strong) IRCv3SASLChunkBuffer *saslChunkBuffer;
+@property (nonatomic, assign) BOOL saslCanFallbackToPlain;
+@property (nonatomic, assign) BOOL temporaryServerForceSecureConnection;
+@property (nonatomic, assign) BOOL stsUpgradeInProgress;
+@property (nonatomic, copy, nullable) NSString *stsUpgradeAttemptedHost;
 @property (nonatomic, strong) IRCClientRequestedCommands *requestedCommands;
 @property (nonatomic, strong) IRCIsonRoundCoordinator *isonRoundCoordinator;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCTimedCommand *> *timedCommands;
@@ -352,6 +358,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.readMarkerTracker = [IRCv3ReadMarkerTracker new];
 	self.reactionTracker = [IRCv3ReactionTracker new];
 	self.pendingReplyDraftsByChannelId = [NSMutableDictionary dictionary];
+	self.saslChunkBuffer = [IRCv3SASLChunkBuffer new];
 
 	self.lastMessageServerTime = self.config.lastMessageServerTime;
 
@@ -449,6 +456,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.readMarkerTracker = nil;
 	self.reactionTracker = nil;
 	self.pendingReplyDraftsByChannelId = nil;
+	self.saslScramSession = nil;
+	self.saslChunkBuffer = nil;
+	self.stsUpgradeAttemptedHost = nil;
 	self.socket = nil;
 	self.supportInfo = nil;
 	self.timedCommands = nil;
@@ -6291,6 +6301,10 @@ completionBlock:completionBlock];
 	[self.capabilityNegotiator reset];
 	[self.readMarkerTracker reset];
 	[self.reactionTracker resetAll];
+	self.saslScramSession = nil;
+	[self.saslChunkBuffer reset];
+	self.saslCanFallbackToPlain = NO;
+	self.stsUpgradeInProgress = NO;
 
 	BOOL clearedDrafts = NO;
 
@@ -9365,11 +9379,18 @@ completionBlock:completionBlock];
 		}
 		case ClientIRCv3SupportedCapabilitySASLExternal:
 		case ClientIRCv3SupportedCapabilitySASLPlainText:
+		case ClientIRCv3SupportedCapabilitySASLScramSHA256:
 		case ClientIRCv3SupportedCapabilitySASLGeneric:
 		case ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL:
 		case ClientIRCv3SupportedCapabilityIsInSASLNegotiation:
 		{
 			stringValue = @"sasl";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilitySTS:
+		{
+			stringValue = @"sts";
 
 			break;
 		}
@@ -9494,6 +9515,8 @@ completionBlock:completionBlock];
 		return ClientIRCv3SupportedCapabilityServerTime;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"setname"]) {
 		return ClientIRCv3SupportedCapabilitySetname;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"sts"]) {
+		return ClientIRCv3SupportedCapabilitySTS;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"userhost-in-names"]) {
 		return ClientIRCv3SupportedCapabilityUserhostInNames;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"plan.io/playback"]) {
@@ -9550,6 +9573,7 @@ completionBlock:completionBlock];
 	appendValue(ClientIRCv3SupportedCapabilityServerTime);
 	appendValue(ClientIRCv3SupportedCapabilitySetname);
 	appendValue(ClientIRCv3SupportedCapabilityStandardReplies);
+	appendValue(ClientIRCv3SupportedCapabilitySTS);
 	appendValue(ClientIRCv3SupportedCapabilityUserhostInNames);
 	appendValue(ClientIRCv3SupportedCapabilityZNCCertInfoModule);
 	appendValue(ClientIRCv3SupportedCapabilityZNCPlaybackModule);
@@ -9708,6 +9732,13 @@ completionBlock:completionBlock];
 
 	[self.capabilityNegotiator recordAdvertisedToken:token];
 
+	/* IRCv3 STS is policy-only (never sent via CAP REQ). */
+	if ([token.name isEqualToStringIgnoringCase:@"sts"]) {
+		[self processAdvertisedSTSCapability:token];
+
+		return;
+	}
+
 	if ([self isCapabilitySupported:token.name] == NO) {
 		return;
 	}
@@ -9752,9 +9783,13 @@ completionBlock:completionBlock];
 
 					for (IRCv3CapabilityToken *token in event.tokens) {
 						[self processPendingCapabilityToken:token];
+
+						if (self.stsUpgradeInProgress) {
+							break;
+						}
 					}
 
-					if (event.isMultilineContinuation == NO) {
+					if (self.stsUpgradeInProgress == NO && event.isMultilineContinuation == NO) {
 						[self sendNextCapability];
 					}
 
@@ -9788,9 +9823,15 @@ completionBlock:completionBlock];
 				{
 					for (IRCv3CapabilityToken *token in event.tokens) {
 						[self processPendingCapabilityToken:token];
+
+						if (self.stsUpgradeInProgress) {
+							break;
+						}
 					}
 
-					[self sendNextCapability];
+					if (self.stsUpgradeInProgress == NO) {
+						[self sendNextCapability];
+					}
 
 					break;
 				}
@@ -9812,7 +9853,9 @@ completionBlock:completionBlock];
 	}
 	else if ([command isEqualToStringIgnoringCase:@"AUTHENTICATE"])
 	{
-		if ([modifier isEqualToString:@"+"]) {
+		if ([self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilitySASLScramSHA256]) {
+			[self handleSASLScramAuthenticateChunk:modifier];
+		} else if ([modifier isEqualToString:@"+"]) {
 			[self sendSASLIdentificationInformation];
 		}
 	}
@@ -9821,11 +9864,95 @@ completionBlock:completionBlock];
 }
 
 #pragma mark -
+#pragma mark IRCv3 Strict Transport Security (STS)
+
+- (void)processAdvertisedSTSCapability:(IRCv3CapabilityToken *)token
+{
+	NSParameterAssert(token != nil);
+
+	IRCv3STSPolicy *policy = [IRCv3STSPolicy policyWithCapabilityValue:token.value];
+
+	if (policy == nil) {
+		return;
+	}
+
+	NSString *connectedHost = self.socket.config.serverAddress ?: self.server.serverAddress;
+	uint16_t connectedPort = self.socket.config.serverPort;
+
+	if (connectedHost.length == 0) {
+		return;
+	}
+
+	if (self.socket.isSecured) {
+		/* Per IRCv3 STS spec §3.2: on secure connections, ignore port= and persist
+		 duration= against the currently connected TLS port (duration=0 removes). */
+		if (policy.hasDuration == NO) {
+			return;
+		}
+
+		[[IRCv3STSPolicyStore sharedStore] applyPolicy:policy
+									 forSecureHostname:connectedHost
+										 connectedPort:connectedPort
+										   atTimestamp:[NSDate timeIntervalSince1970]];
+
+		if (policy.duration > 0) {
+			[self enableCapability:ClientIRCv3SupportedCapabilitySTS];
+		} else {
+			[self disableCapability:ClientIRCv3SupportedCapabilitySTS];
+		}
+
+		return;
+	}
+
+	/* Plaintext connection: ignore duration= (never cache from plaintext).
+	 Upgrade immediately to TLS on policy.port before sending credentials/CAP END. */
+	if (policy.port == 0 || self.stsUpgradeInProgress) {
+		return;
+	}
+
+	NSString *normalizedHost = connectedHost.lowercaseString;
+
+	if ([self.stsUpgradeAttemptedHost isEqualToString:normalizedHost]) {
+		[self printDebugInformationToConsole:[NSString stringWithFormat:@"Skipping repeated IRCv3 STS upgrade attempt for %@ to avoid a reconnect loop.", connectedHost]];
+
+		return;
+	}
+
+	self.stsUpgradeInProgress = YES;
+	self.stsUpgradeAttemptedHost = normalizedHost;
+	[self pauseCapabilityNegotiation];
+
+	[self printDebugInformationToConsole:[NSString stringWithFormat:@"Server advertised IRCv3 STS; upgrading connection to %@ over TLS on port %u.", connectedHost, policy.port]];
+
+	__weak IRCClient *weakSelf = self;
+	NSString *targetHost = [connectedHost copy];
+	uint16_t targetPort = policy.port;
+
+	self.disconnectCallback = ^{
+		IRCClient *strongSelf = weakSelf;
+
+		if (strongSelf == nil) {
+			return;
+		}
+
+		strongSelf.temporaryServerAddressOverride = targetHost;
+		strongSelf.temporaryServerPortOverride = targetPort;
+		strongSelf.temporaryServerForceSecureConnection = YES;
+
+		[strongSelf connect];
+	};
+
+	[self disconnect];
+}
+
+#pragma mark -
 #pragma mark SASL Negotiation
 
 - (void)processPendingCapabilityForSASL:(nullable NSArray<NSString *> *)capabilityOptions
 {
 	ClientIRCv3SupportedCapability identificationMechanism = 0;
+
+	self.saslCanFallbackToPlain = NO;
 
 	if (self.socket.isConnectedWithClientSideCertificate &&
 		self.config.saslAuthenticationDisableExternalMechanism == NO)
@@ -9842,8 +9969,18 @@ completionBlock:completionBlock];
 	if (identificationMechanism == 0 &&
 		self.config.nicknamePassword.length > 0)
 	{
-		if (capabilityOptions.count == 0 ||
-			[capabilityOptions containsObjectIgnoringCase:@"PLAIN"])
+		if (capabilityOptions.count > 0 &&
+			[capabilityOptions containsObjectIgnoringCase:@"SCRAM-SHA-256"])
+		{
+			identificationMechanism = ClientIRCv3SupportedCapabilitySASLScramSHA256;
+
+			[self enablePendingCapability:ClientIRCv3SupportedCapabilitySASLScramSHA256];
+
+			if ([capabilityOptions containsObjectIgnoringCase:@"PLAIN"]) {
+				self.saslCanFallbackToPlain = YES;
+			}
+		} else if (capabilityOptions.count == 0 ||
+				   [capabilityOptions containsObjectIgnoringCase:@"PLAIN"])
 		{
 			identificationMechanism = ClientIRCv3SupportedCapabilitySASLPlainText;
 
@@ -9854,6 +9991,97 @@ completionBlock:completionBlock];
 	if (identificationMechanism != 0) {
 		[self enablePendingCapability:ClientIRCv3SupportedCapabilitySASLGeneric];
 		[self.capabilityNegotiator enqueueRequestForCapabilityNamed:@"sasl"];
+	}
+}
+
+- (void)sendSASLPayloadChunks:(NSData *)payloadData
+{
+	NSArray<NSString *> *chunks = IRCv3EncodeSASLPayloadChunks(payloadData);
+
+	for (NSString *chunk in chunks) {
+		[self sendCapabilityAuthenticate:chunk];
+	}
+}
+
+- (void)handleSASLScramAuthenticateChunk:(NSString *)chunk
+{
+	if ([self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilityIsInSASLNegotiation] == NO) {
+		return;
+	}
+
+	IRCv3SCRAMSHA256Session *session = self.saslScramSession;
+
+	if (session == nil) {
+		[self sendCapabilityAuthenticate:@"*"];
+
+		return;
+	}
+
+	if (session.state == IRCv3SCRAMStateInitial) {
+		if ([chunk isEqualToString:@"+"] == NO) {
+			[self sendCapabilityAuthenticate:@"*"];
+
+			return;
+		}
+
+		NSString *clientFirst = [session clientFirstMessage];
+		NSData *clientFirstData = [clientFirst dataUsingEncoding:NSUTF8StringEncoding];
+
+		if (clientFirstData.length == 0) {
+			[self sendCapabilityAuthenticate:@"*"];
+
+			return;
+		}
+
+		[self sendSASLPayloadChunks:clientFirstData];
+
+		return;
+	}
+
+	NSData *payloadData = nil;
+	BOOL hadError = NO;
+
+	BOOL isComplete = [self.saslChunkBuffer appendEncodedChunk:chunk
+										   completePayloadData:&payloadData
+														 error:&hadError];
+
+	if (isComplete == NO) {
+		return;
+	}
+
+	if (hadError || payloadData.length == 0) {
+		[self sendCapabilityAuthenticate:@"*"];
+
+		return;
+	}
+
+	NSString *serverMessage = [[NSString alloc] initWithData:payloadData encoding:NSUTF8StringEncoding];
+
+	if (serverMessage.length == 0) {
+		[self sendCapabilityAuthenticate:@"*"];
+
+		return;
+	}
+
+	if (session.state == IRCv3SCRAMStateAwaitingServerFirst) {
+		NSString *clientFinal = [session processServerFirstMessage:serverMessage];
+		NSData *clientFinalData = [clientFinal dataUsingEncoding:NSUTF8StringEncoding];
+
+		if (clientFinalData.length == 0) {
+			[self sendCapabilityAuthenticate:@"*"];
+
+			return;
+		}
+
+		[self sendSASLPayloadChunks:clientFinalData];
+	} else if (session.state == IRCv3SCRAMStateAwaitingServerFinal) {
+		BOOL verified = [session verifyServerFinalMessage:serverMessage];
+
+		if (verified == NO) {
+			[self printDebugInformationToConsole:@"SASL SCRAM-SHA-256 server signature verification failed; aborting SASL authentication."];
+
+			[self sendCapabilityAuthenticate:@"*"];
+		}
 	}
 }
 
@@ -9898,7 +10126,29 @@ completionBlock:completionBlock];
 
 	[self enablePendingCapability:ClientIRCv3SupportedCapabilityIsInSASLNegotiation];
 
-	if ([self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilitySASLPlainText]) {
+	if ([self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilitySASLScramSHA256]) {
+		NSString *saslUser = (self.config.username.length > 0) ? self.config.username : self.config.nickname;
+
+		[self.saslChunkBuffer reset];
+		self.saslScramSession = [[IRCv3SCRAMSHA256Session alloc] initWithUsername:saslUser
+																		 password:self.config.nicknamePassword];
+
+		if (self.saslScramSession != nil) {
+			[self sendCapabilityAuthenticate:@"SCRAM-SHA-256"];
+
+			return YES;
+		}
+
+		[self disablePendingCapability:ClientIRCv3SupportedCapabilitySASLScramSHA256];
+
+		if (self.saslCanFallbackToPlain) {
+			self.saslCanFallbackToPlain = NO;
+			[self enablePendingCapability:ClientIRCv3SupportedCapabilitySASLPlainText];
+			[self sendCapabilityAuthenticate:@"PLAIN"];
+
+			return YES;
+		}
+	} else if ([self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilitySASLPlainText]) {
 		[self sendCapabilityAuthenticate:@"PLAIN"];
 
 		return YES;
@@ -9916,7 +10166,12 @@ completionBlock:completionBlock];
 	[self disablePendingCapability:ClientIRCv3SupportedCapabilitySASLGeneric];
 	[self disablePendingCapability:ClientIRCv3SupportedCapabilitySASLPlainText];
 	[self disablePendingCapability:ClientIRCv3SupportedCapabilitySASLExternal];
+	[self disablePendingCapability:ClientIRCv3SupportedCapabilitySASLScramSHA256];
 	[self disablePendingCapability:ClientIRCv3SupportedCapabilityIsInSASLNegotiation];
+
+	self.saslScramSession = nil;
+	[self.saslChunkBuffer reset];
+	self.saslCanFallbackToPlain = NO;
 
 	[self disableCapability:ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL];
 }
@@ -9963,6 +10218,7 @@ completionBlock:completionBlock];
 
 	/* Manage properties */
 	self.isLoggedIn = YES;
+	self.stsUpgradeAttemptedHost = nil;
 	[self.capabilityNegotiator markRegistrationCompleted];
 	[self _syncIRCv3InteractionStateForAllChannels];
 
@@ -11541,6 +11797,22 @@ completionBlock:completionBlock];
 		case ERR_SASLALREADY:
 		case RPL_SASLMECHS: /* Treated as error */
 		{
+			if ((numeric == ERR_SASLFAIL || numeric == RPL_SASLMECHS || numeric == ERR_SASLABORTED) &&
+				[self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilityIsInSASLNegotiation] &&
+				[self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilitySASLScramSHA256] &&
+				self.saslCanFallbackToPlain)
+			{
+				self.saslCanFallbackToPlain = NO;
+				self.saslScramSession = nil;
+				[self.saslChunkBuffer reset];
+				[self disablePendingCapability:ClientIRCv3SupportedCapabilitySASLScramSHA256];
+				[self enablePendingCapability:ClientIRCv3SupportedCapabilitySASLPlainText];
+
+				[self sendCapabilityAuthenticate:@"PLAIN"];
+
+				break;
+			}
+
 			if (printMessage) {
 				if (numeric == RPL_SASLSUCCESS) { // success
 					[self printReply:m];
@@ -11551,6 +11823,10 @@ completionBlock:completionBlock];
 
 			if ([self isPendingCapabilityEnabled:ClientIRCv3SupportedCapabilityIsInSASLNegotiation]) {
 				[self disablePendingCapability:ClientIRCv3SupportedCapabilityIsInSASLNegotiation];
+				[self disablePendingCapability:ClientIRCv3SupportedCapabilitySASLScramSHA256];
+				self.saslScramSession = nil;
+				[self.saslChunkBuffer reset];
+				self.saslCanFallbackToPlain = NO;
 
 				[self resumeCapabilityNegotiation];
 			}
@@ -12528,6 +12804,7 @@ completionBlock:completionBlock];
 	uint16_t serverPort = IRCConnectionDefaultServerPort;
 
 	BOOL connectionPrefersSecuredConnection = NO;
+	BOOL enforceStrictCertificateValidation = NO;
 
 	if (self.temporaryServerAddressOverride) {
 		serverAddress = self.temporaryServerAddressOverride;
@@ -12536,6 +12813,11 @@ completionBlock:completionBlock];
 			self.temporaryServerPortOverride <= TXMaximumTCPPort)
 		{
 			serverPort = self.temporaryServerPortOverride;
+		}
+
+		if (self.temporaryServerForceSecureConnection) {
+			connectionPrefersSecuredConnection = YES;
+			enforceStrictCertificateValidation = YES;
 		}
 	}
 
@@ -12568,6 +12850,24 @@ completionBlock:completionBlock];
 	 store. Once its defined, its to be nil'd out no matter what. */
 	self.temporaryServerAddressOverride = nil;
 	self.temporaryServerPortOverride = 0;
+	self.temporaryServerForceSecureConnection = NO;
+
+	/* Enforce active IRCv3 STS policy for this host (upgrade plaintext -> TLS
+	 and require strict TLS certificate chain validation). */
+	IRCv3STSCachedPolicy *cachedSTSPolicy =
+		[[IRCv3STSPolicyStore sharedStore] activePolicyForHostname:serverAddress
+													   atTimestamp:[NSDate timeIntervalSince1970]];
+
+	if (cachedSTSPolicy != nil) {
+		if (connectionPrefersSecuredConnection == NO) {
+			connectionPrefersSecuredConnection = YES;
+			serverPort = cachedSTSPolicy.port;
+
+			[self printDebugInformationToConsole:[NSString stringWithFormat:@"Upgrading connection to %@ to TLS on port %u due to cached IRCv3 STS policy.", serverAddress, cachedSTSPolicy.port]];
+		}
+
+		enforceStrictCertificateValidation = YES;
+	}
 
 	/* Reset status */
 	self.connectType = connectMode;
@@ -12626,7 +12926,8 @@ completionBlock:completionBlock];
 	socketConfig.cipherSuites = self.config.cipherSuites;
 
 	socketConfig.connectionPrefersSecuredConnection = connectionPrefersSecuredConnection;
-	socketConfig.connectionShouldValidateCertificateChain = self.config.validateServerCertificateChain;
+	socketConfig.connectionShouldValidateCertificateChain =
+		(enforceStrictCertificateValidation || self.config.validateServerCertificateChain);
 
 	socketConfig.identityClientSideCertificate = self.config.identityClientSideCertificate;
 
@@ -12730,6 +13031,10 @@ completionBlock:completionBlock];
 	}
 
 	self.isDisconnecting = YES;
+
+	if (self.stsUpgradeInProgress == NO) {
+		self.stsUpgradeAttemptedHost = nil;
+	}
 
 	[RZNotificationCenter() postNotificationName:IRCClientWillDisconnectNotification object:self];
 

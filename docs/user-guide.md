@@ -93,6 +93,9 @@ Changing the presentation updates open conversations without reloading their his
 Textual Silicon negotiates modern IRCv3 capabilities automatically when advertised by your server or bouncer (use `/caps` to inspect active capabilities for the current connection):
 
 - **Core messaging:** multiline `CAP LS 302`, dynamic `cap-notify`, spec-compliant `message-tags`, `msgid` deduplication, `server-time`, nested `batch`, `labeled-response`, and `standard-replies` (`FAIL` / `WARN` / `NOTE`).
+- **Transport and authentication security:**
+  - **`SASL SCRAM-SHA-256` (RFC 7677):** when a server advertises `SCRAM-SHA-256` in `sasl=...` and you authenticate with a password, Textual Silicon automatically prefers `SCRAM-SHA-256` over `PLAIN` so your password is never transmitted in plaintext (falling back to `PLAIN` if needed; client certificates still prefer `EXTERNAL`).
+  - **`sts` (Strict Transport Security):** when connecting in plaintext to a server advertising `sts=port=...`, Textual Silicon aborts registration before sending credentials and upgrades immediately to TLS with certificate validation. Policies received over TLS (`sts=duration=...`) are cached locally per host and cleared automatically if the server advertises `duration=0`.
 - **User identity and metadata:** `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot` (`BOT=` ISUPPORT and `@bot`), `extended-monitor`, and opt-in `echo-message` (disabled by default).
 - **History and read synchronization:** `draft/chathistory` (`/chathistory [limit | latest | before | after | around | between | targets] ...`) with desktop-notification suppression during history batches, and bidirectional `draft/read-marker` (`MARKREAD`) synchronization across devices.
 - **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message (or right-click it) to **Reply** or **React** without typing message IDs:

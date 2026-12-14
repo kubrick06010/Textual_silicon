@@ -35,6 +35,9 @@
  *********************************************************************** */
 
 #import "../Headers/IRCv3Core.h"
+#import <CommonCrypto/CommonCrypto.h>
+#import <stdlib.h>
+#import <string.h>
 #import <time.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -2501,6 +2504,891 @@ static NSString * _Nullable IRCv3SanitizeSingleLineSnippet(NSString * _Nullable 
 {
 	@synchronized (self) {
 		[self.storesByTarget removeAllObjects];
+	}
+}
+
+@end
+
+#pragma mark - IRCv3 SASL Framing & SCRAM-SHA-256 (RFC 7677)
+
+static NSUInteger const IRCv3SASLChunkSize = 400;
+static NSUInteger const IRCv3SASLMaxEncodedPayloadLength = 16384;
+static NSUInteger const IRCv3SCRAMMinimumIterations = 4096;
+static NSUInteger const IRCv3SCRAMMaximumIterations = 1000000;
+enum { IRCv3SCRAMRandomNonceByteCount = 24 };
+
+static BOOL IRCv3ConstantTimeEqualBytes(const uint8_t *a, const uint8_t *b, size_t len)
+{
+	uint8_t diff = 0;
+
+	for (size_t i = 0; i < len; i++) {
+		diff |= (uint8_t)(a[i] ^ b[i]);
+	}
+
+	return (diff == 0);
+}
+
+static void IRCv3SecureZeroMemory(void *ptr, size_t len)
+{
+	volatile uint8_t *p = (volatile uint8_t *)ptr;
+
+	while (len > 0) {
+		*p++ = 0;
+		len--;
+	}
+}
+
+static BOOL IRCv3IsValidSCRAMNonce(NSString * _Nullable nonce)
+{
+	if (nonce.length == 0 || nonce.length > 256) {
+		return NO;
+	}
+
+	NSUInteger length = nonce.length;
+
+	for (NSUInteger i = 0; i < length; i++) {
+		unichar ch = [nonce characterAtIndex:i];
+
+		/* RFC 5802 printable ASCII excluding ',' (0x2C). */
+		if (ch < 0x21 || ch > 0x7E || ch == ',') {
+			return NO;
+		}
+	}
+
+	return YES;
+}
+
+static BOOL IRCv3ParseStrictUInt64Token(NSString * _Nullable token, uint64_t *outValue)
+{
+	if (token.length == 0 || token.length > 20) {
+		return NO;
+	}
+
+	uint64_t value = 0;
+	NSUInteger length = token.length;
+
+	for (NSUInteger i = 0; i < length; i++) {
+		unichar ch = [token characterAtIndex:i];
+
+		if (ch < '0' || ch > '9') {
+			return NO;
+		}
+
+		uint64_t digit = (uint64_t)(ch - '0');
+
+		if (value > (UINT64_MAX - digit) / 10ULL) {
+			return NO;
+		}
+
+		value = (value * 10ULL) + digit;
+	}
+
+	if (outValue != NULL) {
+		*outValue = value;
+	}
+
+	return YES;
+}
+
+NSArray<NSString *> *IRCv3EncodeSASLPayloadChunks(NSData * _Nullable payloadData)
+{
+	if (payloadData.length == 0) {
+		return @[@"+"];
+	}
+
+	NSString *encoded = [payloadData base64EncodedStringWithOptions:0];
+
+	if (encoded.length == 0) {
+		return @[@"+"];
+	}
+
+	NSMutableArray<NSString *> *chunks = [NSMutableArray array];
+	NSUInteger offset = 0;
+	NSUInteger totalLength = encoded.length;
+
+	while (offset < totalLength) {
+		NSUInteger chunkLength = MIN(IRCv3SASLChunkSize, totalLength - offset);
+		[chunks addObject:[encoded substringWithRange:NSMakeRange(offset, chunkLength)]];
+		offset += chunkLength;
+	}
+
+	if ((totalLength % IRCv3SASLChunkSize) == 0) {
+		[chunks addObject:@"+"];
+	}
+
+	return [chunks copy];
+}
+
+NSString * _Nullable IRCv3EscapeSASLUsername(NSString * _Nullable username)
+{
+	if (username.length == 0) {
+		return nil;
+	}
+
+	NSUInteger length = username.length;
+	NSMutableString *escaped = [NSMutableString stringWithCapacity:length];
+
+	for (NSUInteger i = 0; i < length; i++) {
+		unichar ch = [username characterAtIndex:i];
+
+		if (ch < 0x20 || ch == 0x7F) {
+			return nil;
+		}
+
+		if (ch == '=') {
+			[escaped appendString:@"=3D"];
+		} else if (ch == ',') {
+			[escaped appendString:@"=2C"];
+		} else {
+			[escaped appendFormat:@"%C", ch];
+		}
+	}
+
+	return [escaped copy];
+}
+
+@interface IRCv3SASLChunkBuffer ()
+@property (nonatomic, strong) NSMutableString *accumulatedBase64;
+@end
+
+@implementation IRCv3SASLChunkBuffer
+
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		_accumulatedBase64 = [NSMutableString string];
+	}
+
+	return self;
+}
+
+- (void)reset
+{
+	[self.accumulatedBase64 setString:@""];
+}
+
+- (BOOL)appendEncodedChunk:(NSString *)chunk
+	   completePayloadData:(NSData * _Nullable * _Nullable)outPayloadData
+					 error:(BOOL * _Nullable)outError
+{
+	if (outPayloadData != NULL) {
+		*outPayloadData = nil;
+	}
+
+	if (outError != NULL) {
+		*outError = NO;
+	}
+
+	if (chunk.length == 0 || chunk.length > IRCv3SASLChunkSize) {
+		[self reset];
+
+		if (outError != NULL) {
+			*outError = YES;
+		}
+
+		return YES;
+	}
+
+	BOOL isFinal = NO;
+
+	if ([chunk isEqualToString:@"+"]) {
+		isFinal = YES;
+	} else {
+		if (self.accumulatedBase64.length + chunk.length > IRCv3SASLMaxEncodedPayloadLength) {
+			[self reset];
+
+			if (outError != NULL) {
+				*outError = YES;
+			}
+
+			return YES;
+		}
+
+		[self.accumulatedBase64 appendString:chunk];
+		isFinal = (chunk.length < IRCv3SASLChunkSize);
+	}
+
+	if (isFinal == NO) {
+		return NO;
+	}
+
+	NSString *encoded = [self.accumulatedBase64 copy];
+	[self reset];
+
+	if (encoded.length == 0) {
+		if (outPayloadData != NULL) {
+			*outPayloadData = [NSData data];
+		}
+
+		return YES;
+	}
+
+	NSData *decoded = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+
+	if (decoded == nil) {
+		if (outError != NULL) {
+			*outError = YES;
+		}
+
+		return YES;
+	}
+
+	if (outPayloadData != NULL) {
+		*outPayloadData = decoded;
+	}
+
+	return YES;
+}
+
+@end
+
+@interface IRCv3SCRAMSHA256Session ()
+@property (nonatomic, assign, readwrite) IRCv3SCRAMState state;
+@property (nonatomic, copy) NSString *escapedUsername;
+@property (nonatomic, copy) NSString *password;
+@property (nonatomic, copy, readwrite) NSString *clientNonce;
+@property (nonatomic, copy, nullable) NSString *clientFirstMessageBare;
+@property (nonatomic, strong, nullable) NSMutableData *expectedServerSignature;
+@end
+
+@implementation IRCv3SCRAMSHA256Session
+
+- (instancetype)init
+{
+	return [self initWithUsername:@"" password:@"" clientNonce:nil];
+}
+
+- (nullable instancetype)initWithUsername:(NSString *)username password:(NSString *)password
+{
+	return [self initWithUsername:username password:password clientNonce:nil];
+}
+
+- (nullable instancetype)initWithUsername:(NSString *)username
+								 password:(NSString *)password
+							  clientNonce:(nullable NSString *)clientNonce
+{
+	NSString *escaped = IRCv3EscapeSASLUsername(username);
+
+	if (escaped.length == 0 || password.length == 0) {
+		return nil;
+	}
+
+	NSString *nonce = clientNonce;
+
+	if (nonce == nil) {
+		uint8_t randomBytes[IRCv3SCRAMRandomNonceByteCount];
+		arc4random_buf(randomBytes, sizeof(randomBytes));
+		NSData *nonceData = [NSData dataWithBytes:randomBytes length:sizeof(randomBytes)];
+		IRCv3SecureZeroMemory(randomBytes, sizeof(randomBytes));
+		nonce = [nonceData base64EncodedStringWithOptions:0];
+	}
+
+	if (IRCv3IsValidSCRAMNonce(nonce) == NO) {
+		return nil;
+	}
+
+	if ((self = [super init])) {
+		_state = IRCv3SCRAMStateInitial;
+		_escapedUsername = escaped;
+		_password = [password copy];
+		_clientNonce = [nonce copy];
+	}
+
+	return self;
+}
+
+- (void)dealloc
+{
+	if (_expectedServerSignature != nil) {
+		IRCv3SecureZeroMemory(_expectedServerSignature.mutableBytes, _expectedServerSignature.length);
+	}
+}
+
+- (nullable NSString *)clientFirstMessage
+{
+	if (self.state != IRCv3SCRAMStateInitial) {
+		return nil;
+	}
+
+	self.clientFirstMessageBare = [NSString stringWithFormat:@"n=%@,r=%@", self.escapedUsername, self.clientNonce];
+	self.state = IRCv3SCRAMStateAwaitingServerFirst;
+
+	return [@"n,," stringByAppendingString:self.clientFirstMessageBare];
+}
+
+- (nullable NSString *)processServerFirstMessage:(NSString *)serverFirstMessage
+{
+	if (self.state != IRCv3SCRAMStateAwaitingServerFirst ||
+		self.clientFirstMessageBare.length == 0 ||
+		serverFirstMessage.length == 0)
+	{
+		self.state = IRCv3SCRAMStateFailed;
+
+		return nil;
+	}
+
+	NSArray<NSString *> *attributes = [serverFirstMessage componentsSeparatedByString:@","];
+	NSString *fullNonce = nil;
+	NSString *saltBase64 = nil;
+	NSString *iterationString = nil;
+
+	for (NSString *attribute in attributes) {
+		if (attribute.length < 2 || [attribute characterAtIndex:1] != '=') {
+			self.state = IRCv3SCRAMStateFailed;
+
+			return nil;
+		}
+
+		unichar key = [attribute characterAtIndex:0];
+		NSString *value = [attribute substringFromIndex:2];
+
+		if (key == 'm') {
+			/* RFC 5802 §5.1: mandatory extensions are unsupported and must fail. */
+			self.state = IRCv3SCRAMStateFailed;
+
+			return nil;
+		} else if (key == 'r') {
+			if (fullNonce != nil) {
+				self.state = IRCv3SCRAMStateFailed;
+
+				return nil;
+			}
+
+			fullNonce = value;
+		} else if (key == 's') {
+			if (saltBase64 != nil) {
+				self.state = IRCv3SCRAMStateFailed;
+
+				return nil;
+			}
+
+			saltBase64 = value;
+		} else if (key == 'i') {
+			if (iterationString != nil) {
+				self.state = IRCv3SCRAMStateFailed;
+
+				return nil;
+			}
+
+			iterationString = value;
+		}
+	}
+
+	if (IRCv3IsValidSCRAMNonce(fullNonce) == NO ||
+		[fullNonce hasPrefix:self.clientNonce] == NO ||
+		fullNonce.length <= self.clientNonce.length)
+	{
+		self.state = IRCv3SCRAMStateFailed;
+
+		return nil;
+	}
+
+	NSData *saltData = (saltBase64.length > 0)
+		? [[NSData alloc] initWithBase64EncodedString:saltBase64 options:0]
+		: nil;
+
+	if (saltData.length == 0) {
+		self.state = IRCv3SCRAMStateFailed;
+
+		return nil;
+	}
+
+	uint64_t parsedIterations = 0;
+
+	if (IRCv3ParseStrictUInt64Token(iterationString, &parsedIterations) == NO ||
+		parsedIterations < IRCv3SCRAMMinimumIterations ||
+		parsedIterations > IRCv3SCRAMMaximumIterations)
+	{
+		self.state = IRCv3SCRAMStateFailed;
+
+		return nil;
+	}
+
+	/* Normalize password UTF-8 bytes and derive SaltedPassword via PBKDF2-HMAC-SHA256. */
+	NSData *passwordData = [self.password dataUsingEncoding:NSUTF8StringEncoding];
+
+	if (passwordData.length == 0) {
+		self.state = IRCv3SCRAMStateFailed;
+
+		return nil;
+	}
+
+	uint8_t saltedPassword[CC_SHA256_DIGEST_LENGTH];
+	int pbkdfStatus = CCKeyDerivationPBKDF(kCCPBKDF2,
+										   (const char *)passwordData.bytes,
+										   passwordData.length,
+										   (const uint8_t *)saltData.bytes,
+										   saltData.length,
+										   kCCPRFHmacAlgSHA256,
+										   (uint)parsedIterations,
+										   saltedPassword,
+										   sizeof(saltedPassword));
+
+	if (pbkdfStatus != kCCSuccess) {
+		IRCv3SecureZeroMemory(saltedPassword, sizeof(saltedPassword));
+		self.state = IRCv3SCRAMStateFailed;
+
+		return nil;
+	}
+
+	/* ClientKey = HMAC(SaltedPassword, "Client Key") */
+	static const char clientKeyLabel[] = "Client Key";
+	uint8_t clientKey[CC_SHA256_DIGEST_LENGTH];
+	CCHmac(kCCHmacAlgSHA256,
+		   saltedPassword, sizeof(saltedPassword),
+		   clientKeyLabel, sizeof(clientKeyLabel) - 1,
+		   clientKey);
+
+	/* StoredKey = SHA256(ClientKey) */
+	uint8_t storedKey[CC_SHA256_DIGEST_LENGTH];
+	CC_SHA256(clientKey, (CC_LONG)sizeof(clientKey), storedKey);
+
+	/* ServerKey = HMAC(SaltedPassword, "Server Key") */
+	static const char serverKeyLabel[] = "Server Key";
+	uint8_t serverKey[CC_SHA256_DIGEST_LENGTH];
+	CCHmac(kCCHmacAlgSHA256,
+		   saltedPassword, sizeof(saltedPassword),
+		   serverKeyLabel, sizeof(serverKeyLabel) - 1,
+		   serverKey);
+
+	IRCv3SecureZeroMemory(saltedPassword, sizeof(saltedPassword));
+
+	/* client-final-message-without-proof = "c=biws,r=" + fullNonce ("biws" == base64("n,,")) */
+	NSString *clientFinalWithoutProof = [@"c=biws,r=" stringByAppendingString:fullNonce];
+	NSString *authMessage = [NSString stringWithFormat:@"%@,%@,%@",
+		self.clientFirstMessageBare, serverFirstMessage, clientFinalWithoutProof];
+	NSData *authMessageData = [authMessage dataUsingEncoding:NSUTF8StringEncoding];
+
+	if (authMessageData.length == 0) {
+		IRCv3SecureZeroMemory(clientKey, sizeof(clientKey));
+		IRCv3SecureZeroMemory(storedKey, sizeof(storedKey));
+		IRCv3SecureZeroMemory(serverKey, sizeof(serverKey));
+		self.state = IRCv3SCRAMStateFailed;
+
+		return nil;
+	}
+
+	/* ClientSignature = HMAC(StoredKey, AuthMessage) */
+	uint8_t clientSignature[CC_SHA256_DIGEST_LENGTH];
+	CCHmac(kCCHmacAlgSHA256,
+		   storedKey, sizeof(storedKey),
+		   authMessageData.bytes, authMessageData.length,
+		   clientSignature);
+
+	/* ClientProof = ClientKey XOR ClientSignature */
+	uint8_t clientProof[CC_SHA256_DIGEST_LENGTH];
+	for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+		clientProof[i] = (uint8_t)(clientKey[i] ^ clientSignature[i]);
+	}
+
+	/* ExpectedServerSignature = HMAC(ServerKey, AuthMessage) */
+	NSMutableData *serverSignature = [NSMutableData dataWithLength:CC_SHA256_DIGEST_LENGTH];
+	CCHmac(kCCHmacAlgSHA256,
+		   serverKey, sizeof(serverKey),
+		   authMessageData.bytes, authMessageData.length,
+		   serverSignature.mutableBytes);
+
+	NSString *proofBase64 = [[NSData dataWithBytes:clientProof length:sizeof(clientProof)] base64EncodedStringWithOptions:0];
+
+	IRCv3SecureZeroMemory(clientKey, sizeof(clientKey));
+	IRCv3SecureZeroMemory(storedKey, sizeof(storedKey));
+	IRCv3SecureZeroMemory(serverKey, sizeof(serverKey));
+	IRCv3SecureZeroMemory(clientSignature, sizeof(clientSignature));
+	IRCv3SecureZeroMemory(clientProof, sizeof(clientProof));
+
+	self.expectedServerSignature = serverSignature;
+	self.password = @"";
+	self.state = IRCv3SCRAMStateAwaitingServerFinal;
+
+	return [NSString stringWithFormat:@"%@,p=%@", clientFinalWithoutProof, proofBase64];
+}
+
+- (BOOL)verifyServerFinalMessage:(NSString *)serverFinalMessage
+{
+	if (self.state != IRCv3SCRAMStateAwaitingServerFinal ||
+		self.expectedServerSignature.length != CC_SHA256_DIGEST_LENGTH ||
+		serverFinalMessage.length == 0)
+	{
+		self.state = IRCv3SCRAMStateFailed;
+
+		return NO;
+	}
+
+	NSArray<NSString *> *attributes = [serverFinalMessage componentsSeparatedByString:@","];
+	NSString *verifierBase64 = nil;
+
+	for (NSString *attribute in attributes) {
+		if (attribute.length < 2 || [attribute characterAtIndex:1] != '=') {
+			self.state = IRCv3SCRAMStateFailed;
+
+			return NO;
+		}
+
+		unichar key = [attribute characterAtIndex:0];
+		NSString *value = [attribute substringFromIndex:2];
+
+		if (key == 'e') {
+			self.state = IRCv3SCRAMStateFailed;
+
+			return NO;
+		} else if (key == 'v') {
+			if (verifierBase64 != nil) {
+				self.state = IRCv3SCRAMStateFailed;
+
+				return NO;
+			}
+
+			verifierBase64 = value;
+		}
+	}
+
+	NSData *serverVerifier = (verifierBase64.length > 0)
+		? [[NSData alloc] initWithBase64EncodedString:verifierBase64 options:0]
+		: nil;
+
+	BOOL matches = (serverVerifier.length == CC_SHA256_DIGEST_LENGTH &&
+					IRCv3ConstantTimeEqualBytes((const uint8_t *)serverVerifier.bytes,
+												(const uint8_t *)self.expectedServerSignature.bytes,
+												CC_SHA256_DIGEST_LENGTH));
+
+	IRCv3SecureZeroMemory(self.expectedServerSignature.mutableBytes, self.expectedServerSignature.length);
+	self.expectedServerSignature = nil;
+
+	self.state = matches ? IRCv3SCRAMStateAuthenticated : IRCv3SCRAMStateFailed;
+
+	return matches;
+}
+
+@end
+
+#pragma mark - IRCv3 Strict Transport Security (sts)
+
+NSString * const IRCv3STSPolicyStoreUserDefaultsKey = @"IRCv3 -> STS Policy Cache";
+
+static uint64_t const IRCv3STSMaxDurationSeconds = 315360000ULL; /* 10 years */
+static NSUInteger const IRCv3STSMaxCachedHosts = 512;
+
+@implementation IRCv3STSPolicy
+
++ (nullable instancetype)policyWithCapabilityValue:(nullable NSString *)capabilityValue
+{
+	if (capabilityValue.length == 0) {
+		return nil;
+	}
+
+	NSArray<NSString *> *pairs = [capabilityValue componentsSeparatedByString:@","];
+	uint16_t port = 0;
+	BOOL hasDuration = NO;
+	uint64_t duration = 0;
+	BOOL isPreload = NO;
+
+	for (NSString *rawPair in pairs) {
+		if (rawPair.length == 0) {
+			continue;
+		}
+
+		NSRange eqRange = [rawPair rangeOfString:@"="];
+		NSString *key = nil;
+		NSString *value = nil;
+
+		if (eqRange.location == NSNotFound) {
+			key = rawPair.lowercaseString;
+		} else {
+			key = [rawPair substringToIndex:eqRange.location].lowercaseString;
+			value = [rawPair substringFromIndex:NSMaxRange(eqRange)];
+		}
+
+		if ([key isEqualToString:@"port"]) {
+			uint64_t parsedPort = 0;
+
+			if (IRCv3ParseStrictUInt64Token(value, &parsedPort) &&
+				parsedPort >= 1ULL &&
+				parsedPort <= 65535ULL)
+			{
+				port = (uint16_t)parsedPort;
+			}
+		} else if ([key isEqualToString:@"duration"]) {
+			uint64_t parsedDuration = 0;
+
+			if (IRCv3ParseStrictUInt64Token(value, &parsedDuration)) {
+				hasDuration = YES;
+				duration = MIN(parsedDuration, IRCv3STSMaxDurationSeconds);
+			}
+		} else if ([key isEqualToString:@"preload"]) {
+			isPreload = YES;
+		}
+	}
+
+	if (port == 0 && hasDuration == NO) {
+		return nil;
+	}
+
+	IRCv3STSPolicy *policy = [IRCv3STSPolicy new];
+	policy->_port = port;
+	policy->_hasDuration = hasDuration;
+	policy->_duration = duration;
+	policy->_isPreload = isPreload;
+
+	return policy;
+}
+
+@end
+
+@implementation IRCv3STSCachedPolicy
+
+- (instancetype)initWithHostname:(NSString *)hostname
+							port:(uint16_t)port
+						duration:(uint64_t)duration
+					   expiresAt:(NSTimeInterval)expiresAt
+{
+	if ((self = [super init])) {
+		_hostname = [hostname copy];
+		_port = port;
+		_duration = duration;
+		_expiresAt = expiresAt;
+	}
+
+	return self;
+}
+
+- (BOOL)isExpiredAtTimestamp:(NSTimeInterval)timestamp
+{
+	return (timestamp >= self.expiresAt);
+}
+
+@end
+
+@interface IRCv3STSPolicyStore ()
+@property (nonatomic, strong, nullable) NSUserDefaults *userDefaults;
+@property (nonatomic, copy, nullable) NSString *storageKey;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, IRCv3STSCachedPolicy *> *policiesByHost;
+@end
+
+@implementation IRCv3STSPolicyStore
+
++ (instancetype)sharedStore
+{
+	static IRCv3STSPolicyStore *shared = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		shared = [[IRCv3STSPolicyStore alloc] initWithUserDefaults:[NSUserDefaults standardUserDefaults]
+														storageKey:IRCv3STSPolicyStoreUserDefaultsKey];
+	});
+
+	return shared;
+}
+
+- (instancetype)init
+{
+	return [self initWithUserDefaults:nil storageKey:nil];
+}
+
+- (instancetype)initWithUserDefaults:(nullable NSUserDefaults *)userDefaults
+						  storageKey:(nullable NSString *)storageKey
+{
+	if ((self = [super init])) {
+		_userDefaults = userDefaults;
+		_storageKey = [storageKey copy];
+		_policiesByHost = [NSMutableDictionary dictionary];
+
+		[self _loadFromDefaultsLocked];
+	}
+
+	return self;
+}
+
++ (nullable NSString *)_normalizedHostname:(NSString *)hostname
+{
+	NSString *trimmed = [[hostname stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+
+	return (trimmed.length > 0) ? trimmed : nil;
+}
+
+- (void)_loadFromDefaultsLocked
+{
+	if (self.userDefaults == nil || self.storageKey.length == 0) {
+		return;
+	}
+
+	id stored = [self.userDefaults objectForKey:self.storageKey];
+
+	if ([stored isKindOfClass:[NSDictionary class]] == NO) {
+		return;
+	}
+
+	NSDictionary *dict = (NSDictionary *)stored;
+
+	[dict enumerateKeysAndObjectsUsingBlock:^(id key, id obj, BOOL *stop) {
+		(void)stop;
+
+		if ([key isKindOfClass:[NSString class]] == NO || [obj isKindOfClass:[NSDictionary class]] == NO) {
+			return;
+		}
+
+		NSString *host = [self.class _normalizedHostname:(NSString *)key];
+		NSDictionary *entry = (NSDictionary *)obj;
+		NSNumber *portNum = entry[@"port"];
+		NSNumber *durationNum = entry[@"duration"];
+		NSNumber *expiresNum = entry[@"expiresAt"];
+
+		if (host == nil ||
+			[portNum isKindOfClass:[NSNumber class]] == NO ||
+			[durationNum isKindOfClass:[NSNumber class]] == NO ||
+			[expiresNum isKindOfClass:[NSNumber class]] == NO)
+		{
+			return;
+		}
+
+		NSInteger rawPort = portNum.integerValue;
+
+		if (rawPort < 1 || rawPort > 65535) {
+			return;
+		}
+
+		IRCv3STSCachedPolicy *cached =
+		[[IRCv3STSCachedPolicy alloc] initWithHostname:host
+												  port:(uint16_t)rawPort
+											  duration:durationNum.unsignedLongLongValue
+											 expiresAt:expiresNum.doubleValue];
+
+		self.policiesByHost[host] = cached;
+	}];
+}
+
+- (void)_persistToDefaultsLocked
+{
+	if (self.userDefaults == nil || self.storageKey.length == 0) {
+		return;
+	}
+
+	NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *serialized =
+		[NSMutableDictionary dictionaryWithCapacity:self.policiesByHost.count];
+
+	[self.policiesByHost enumerateKeysAndObjectsUsingBlock:^(NSString *host, IRCv3STSCachedPolicy *policy, BOOL *stop) {
+		(void)stop;
+
+		serialized[host] = @{
+			@"port" : @(policy.port),
+			@"duration" : @(policy.duration),
+			@"expiresAt" : @(policy.expiresAt)
+		};
+	}];
+
+	[self.userDefaults setObject:serialized forKey:self.storageKey];
+}
+
+- (nullable IRCv3STSCachedPolicy *)activePolicyForHostname:(NSString *)hostname
+											   atTimestamp:(NSTimeInterval)timestamp
+{
+	NSString *host = [self.class _normalizedHostname:hostname];
+
+	if (host == nil) {
+		return nil;
+	}
+
+	@synchronized (self) {
+		IRCv3STSCachedPolicy *cached = self.policiesByHost[host];
+
+		if (cached == nil) {
+			return nil;
+		}
+
+		if ([cached isExpiredAtTimestamp:timestamp]) {
+			[self.policiesByHost removeObjectForKey:host];
+			[self _persistToDefaultsLocked];
+
+			return nil;
+		}
+
+		return cached;
+	}
+}
+
+- (void)applyPolicy:(IRCv3STSPolicy *)policy
+  forSecureHostname:(NSString *)hostname
+	  connectedPort:(uint16_t)connectedPort
+		atTimestamp:(NSTimeInterval)timestamp
+{
+	if (policy == nil || policy.hasDuration == NO) {
+		return;
+	}
+
+	NSString *host = [self.class _normalizedHostname:hostname];
+
+	if (host == nil) {
+		return;
+	}
+
+	@synchronized (self) {
+		if (policy.duration == 0) {
+			if (self.policiesByHost[host] != nil) {
+				[self.policiesByHost removeObjectForKey:host];
+				[self _persistToDefaultsLocked];
+			}
+
+			return;
+		}
+
+		if (connectedPort == 0) {
+			return;
+		}
+
+		if (self.policiesByHost[host] == nil && self.policiesByHost.count >= IRCv3STSMaxCachedHosts) {
+			/* Evict the earliest-expiring entry when at capacity. */
+			NSString *evictKey = nil;
+			NSTimeInterval earliestExpiry = DBL_MAX;
+
+			for (NSString *existingHost in self.policiesByHost) {
+				NSTimeInterval exp = self.policiesByHost[existingHost].expiresAt;
+
+				if (exp < earliestExpiry) {
+					earliestExpiry = exp;
+					evictKey = existingHost;
+				}
+			}
+
+			if (evictKey != nil) {
+				[self.policiesByHost removeObjectForKey:evictKey];
+			}
+		}
+
+		uint64_t clampedDuration = MIN(policy.duration, IRCv3STSMaxDurationSeconds);
+		NSTimeInterval expiresAt = timestamp + (NSTimeInterval)clampedDuration;
+
+		self.policiesByHost[host] = [[IRCv3STSCachedPolicy alloc] initWithHostname:host
+																			  port:connectedPort
+																		  duration:clampedDuration
+																		 expiresAt:expiresAt];
+
+		[self _persistToDefaultsLocked];
+	}
+}
+
+- (void)removePolicyForHostname:(NSString *)hostname
+{
+	NSString *host = [self.class _normalizedHostname:hostname];
+
+	if (host == nil) {
+		return;
+	}
+
+	@synchronized (self) {
+		if (self.policiesByHost[host] != nil) {
+			[self.policiesByHost removeObjectForKey:host];
+			[self _persistToDefaultsLocked];
+		}
+	}
+}
+
+- (void)resetAll
+{
+	@synchronized (self) {
+		[self.policiesByHost removeAllObjects];
+
+		if (self.userDefaults != nil && self.storageKey.length > 0) {
+			[self.userDefaults removeObjectForKey:self.storageKey];
+		}
 	}
 }
 
