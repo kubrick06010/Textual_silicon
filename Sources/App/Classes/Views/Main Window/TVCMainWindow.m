@@ -2284,7 +2284,9 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 		return;
 	}
 
-	self.subtitle = TVCMainWindowConnectionStatusForClient(u);
+	NSString *connectionStatus = TVCMainWindowConnectionStatusForClient(u);
+
+	self.subtitle = connectionStatus;
 
 	NSMutableString *title = [NSMutableString string];
 
