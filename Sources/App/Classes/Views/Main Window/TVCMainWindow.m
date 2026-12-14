@@ -144,10 +144,12 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 		return;
 	}
 
-	[[NSColor windowBackgroundColor] setFill];
-	NSRectFill(dirtyRect);
+	NSRect bounds = self.bounds;
 
-	NSRect dividerRect = NSMakeRect(0.0, NSMaxY(self.bounds) - 1.0, NSWidth(self.bounds), 1.0);
+	[[NSColor windowBackgroundColor] setFill];
+	NSRectFill(bounds);
+
+	NSRect dividerRect = NSMakeRect(0.0, NSMaxY(bounds) - 1.0, NSWidth(bounds), 1.0);
 	[[NSColor separatorColor] setFill];
 	NSRectFill(dividerRect);
 }
@@ -363,6 +365,9 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 
 	TVCMainWindowTypingIndicatorBarView *barView = [[TVCMainWindowTypingIndicatorBarView alloc] initWithFrame:NSZeroRect];
 	barView.translatesAutoresizingMaskIntoConstraints = NO;
+	if (@available(macOS 14.0, *)) {
+		barView.clipsToBounds = YES;
+	}
 
 	NSTextField *label = [NSTextField labelWithString:@""];
 	label.translatesAutoresizingMaskIntoConstraints = NO;
@@ -374,7 +379,11 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 	[label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
 
 	[barView addSubview:label];
-	[rootView addSubview:barView];
+	if (loadingView != nil && loadingView.superview == rootView) {
+		[rootView addSubview:barView positioned:NSWindowBelow relativeTo:loadingView];
+	} else {
+		[rootView addSubview:barView];
+	}
 
 	NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray arrayWithArray:@[
 		[barView.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor],
