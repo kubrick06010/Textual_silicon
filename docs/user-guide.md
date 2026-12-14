@@ -79,6 +79,7 @@ of an error.
 Use the application menus as the authoritative source for the shortcuts enabled by the current build. macOS menu titles and configured key equivalents take precedence over a copied shortcut list. Report a shortcut conflict with the affected menu title and macOS version.
 
 - **`⌘1`–`⌘9`:** Jump directly to the first through ninth channel or private message listed in the sidebar.
+- **`⌥↑` (IRCv3 message focus):** Enter keyboard message navigation on the latest message in the active channel or query, move with `↑`/`↓`, press `R` to reply, `E` to react (`←`/`→` and `Return` to pick an emoji), or `Esc` / start typing to return to the input field.
 
 ## Text formatting
 
@@ -100,7 +101,7 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
   - **`sts` (Strict Transport Security):** when connecting in plaintext to a server advertising `sts=port=...`, Textual Silicon aborts registration before sending credentials and upgrades immediately to TLS with certificate validation. Policies received over TLS (`sts=duration=...`) are cached locally per host and cleared automatically if the server advertises `duration=0`.
 - **User identity and metadata:** `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot` (`BOT=` ISUPPORT and `@bot`), `extended-monitor`, and opt-in `echo-message` (disabled by default).
 - **History and read synchronization:** `draft/chathistory` (`/chathistory [limit | latest | before | after | around | between | targets] ...`) with desktop-notification suppression during history batches, and bidirectional `draft/read-marker` (`MARKREAD`) synchronization across devices (including automatically dismissing delivered macOS Notification Center alerts for channels marked read elsewhere).
-- **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message (or right-click it) to **Reply** or **React** without typing message IDs:
+- **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message to show an inline action bar right after the message text (with **Reply**, 1-click quick reactions `👍 ❤️ 😂`, and `☺+` for more emojis), right-click it, `⌥+click` (or double-click the empty trailing space on a line) to reply immediately, or press `⌥↑` to navigate messages from the keyboard (`↑`/`↓`, `R` to reply, `E` to react, `Esc` to return):
   - Selecting **Reply** opens a reply bar above the message input showing the referenced author, snippet, and relative message age (highlighted in orange when quoting a message older than one hour). Press **Return** to send the reply with `@+reply=<msgid>`, click the bar to jump back to the original message, or press **Escape** / click **✕** to cancel. Pending replies are kept per channel or query.
   - Incoming `@+reply=` messages targeting one of your own recent messages automatically trigger a highlight, and incoming reactions to your messages trigger a highlight notification (suppressed during `chathistory` replay).
   - Selecting **React** (or clicking an existing reaction pill) sends an IRCv3 `TAGMSG` with `+draft/react` and `+reply` and updates compact reaction pills under the target message without adding noise to plain-text logs.

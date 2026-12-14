@@ -52,7 +52,7 @@
 #import "IRCv3Core.h"
 #import "IRCUserNicknameColorStyleGeneratorPrivate.h"
 #import "IRCWorld.h"
-#import "TVCMainWindow.h"
+#import "TVCMainWindowPrivate.h"
 #import "TVCLogControllerPrivate.h"
 #import "TVCLogPolicyPrivate.h"
 #import "TVCLogRenderer.h"
@@ -924,6 +924,19 @@ NS_ASSUME_NONNULL_BEGIN
 			}];
 }
 
+- (void)leaveMessageFocus:(id)inputData inWebView:(id)webView
+{
+	[self processInputData:inputData
+				 forCaller:@"app.leaveMessageFocus()"
+				 inWebView:webView
+			  withSelector:@selector(_leaveMessageFocus:)
+	  minimumArgumentCount:0
+			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				return ([argument isKindOfClass:[NSNumber class]] ||
+						[argument isKindOfClass:[NSNull class]]);
+			}];
+}
+
 - (void)sidebarInversionIsEnabled:(id)inputData inWebView:(id)webView
 {
 	[self processInputData:inputData
@@ -1758,6 +1771,17 @@ static NSTimeInterval TVCLogScriptTimestampArgument(NSArray *arguments, NSUInteg
 	}
 
 	[client resendUnsentMessageWithToken:token inChannel:channel];
+}
+
+- (void)_leaveMessageFocus:(TVCLogScriptEventSinkContext *)context
+{
+	BOOL focusInput = NO;
+
+	if (context.arguments.count > 0 && [context.arguments[0] isKindOfClass:[NSNumber class]]) {
+		focusInput = [context.arguments[0] boolValue];
+	}
+
+	[mainWindow() exitMessageKeyboardNavigationAndFocusInput:focusInput notifyWebView:NO];
 }
 
 @end

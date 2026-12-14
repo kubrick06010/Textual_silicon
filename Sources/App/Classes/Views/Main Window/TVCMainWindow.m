@@ -213,6 +213,7 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 @property (nonatomic, copy, nullable) NSValue *cachedSwipeOriginPoint;
 @property (nonatomic, assign, readwrite) double textSizeMultiplier;
 @property (nonatomic, assign, readwrite) BOOL reloadingTheme;
+@property (nonatomic, assign) BOOL isNavigatingMessagesWithKeyboard;
 @property (nonatomic, strong, nullable) TVCMainWindowTypingIndicatorBarView *typingIndicatorBarView;
 @property (nonatomic, strong, nullable) NSTextField *typingIndicatorLabel;
 @property (nonatomic, strong, nullable) TVCMainWindowReplyComposerBarView *replyComposerBarView;
@@ -556,6 +557,10 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 	IRCChannel *c = self.selectedChannel;
 
 	if (u != nil && c != nil && [u pendingReplyDraftForChannel:c] != nil) {
+		if (self.isNavigatingMessagesWithKeyboard) {
+			[self exitMessageKeyboardNavigationAndFocusInput:NO notifyWebView:YES];
+		}
+
 		[self.inputTextField focus];
 	}
 }
@@ -928,6 +933,10 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 {
 	self.lastKeyWindowStateChange = [NSDate timeIntervalSince1970];
 
+	if (self.isNavigatingMessagesWithKeyboard) {
+		[self exitMessageKeyboardNavigationAndFocusInput:NO notifyWebView:YES];
+	}
+
 	IRCTreeItem *selectedItem = self.selectedItem;
 	IRCChannel *selectedChannel = selectedItem.associatedChannel;
 
@@ -1031,11 +1040,138 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 
 - (BOOL)performedCustomKeyboardEvent:(NSEvent *)e
 {
+	if (self.isNavigatingMessagesWithKeyboard && self.keyWindow) {
+		if ([self handleMessageKeyboardNavigationEvent:e]) {
+			return YES;
+		}
+	}
+
 	if ([self.keyEventHandler processKeyEvent:e]) {
 		return YES;
 	}
 
 	return NO;
+}
+
+- (void)exitMessageKeyboardNavigationAndFocusInput:(BOOL)focusInput notifyWebView:(BOOL)notifyWebView
+{
+	if (self.isNavigatingMessagesWithKeyboard == NO && notifyWebView == NO) {
+		return;
+	}
+
+	self.isNavigatingMessagesWithKeyboard = NO;
+
+	if (notifyWebView) {
+		IRCChannel *selectedChannel = self.selectedChannel;
+
+		if (selectedChannel != nil) {
+			[selectedChannel.viewController clearIRCv3KeyboardFocus];
+		}
+	}
+
+	if (focusInput && self.keyWindow) {
+		[self.inputTextField focus];
+	}
+}
+
+- (BOOL)handleMessageKeyboardNavigationEvent:(NSEvent *)e
+{
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u == nil || c == nil || [u supportsIRCv3RepliesAndReactionsForChannel:c] == NO) {
+		[self exitMessageKeyboardNavigationAndFocusInput:NO notifyWebView:YES];
+
+		return NO;
+	}
+
+	NSEventModifierFlags flags = (e.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask);
+	BOOL hasCommandOrControl = ((flags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0);
+
+	if (hasCommandOrControl) {
+		[self exitMessageKeyboardNavigationAndFocusInput:NO notifyWebView:YES];
+
+		return NO;
+	}
+
+	BOOL hasOption = ((flags & NSEventModifierFlagOption) != 0);
+	unsigned short keyCode = e.keyCode;
+
+	if (keyCode == TXKeyUpArrowCode) {
+		[c.viewController performIRCv3KeyboardNavigationCommand:@"up"];
+
+		return YES;
+	}
+
+	if (keyCode == TXKeyDownArrowCode) {
+		[c.viewController performIRCv3KeyboardNavigationCommand:@"down"];
+
+		return YES;
+	}
+
+	if (keyCode == TXKeyLeftArrowCode) {
+		[c.viewController performIRCv3KeyboardNavigationCommand:@"left"];
+
+		return YES;
+	}
+
+	if (keyCode == TXKeyRightArrowCode) {
+		[c.viewController performIRCv3KeyboardNavigationCommand:@"right"];
+
+		return YES;
+	}
+
+	if (keyCode == TXKeyReturnCode || keyCode == TXKeyEnterCode) {
+		[c.viewController performIRCv3KeyboardNavigationCommand:@"return"];
+
+		return YES;
+	}
+
+	if (keyCode == TXKeyEscapeCode) {
+		[c.viewController performIRCv3KeyboardNavigationCommand:@"escape"];
+
+		return YES;
+	}
+
+	if (hasOption == NO) {
+		NSString *chars = e.charactersIgnoringModifiers.lowercaseString;
+
+		if ([chars isEqualToString:@"r"]) {
+			[c.viewController performIRCv3KeyboardNavigationCommand:@"reply"];
+
+			return YES;
+		}
+
+		if ([chars isEqualToString:@"e"]) {
+			[c.viewController performIRCv3KeyboardNavigationCommand:@"react"];
+
+			return YES;
+		}
+	}
+
+	/* Any other key (e.g. typing a message) exits message focus and returns to input. */
+	[self exitMessageKeyboardNavigationAndFocusInput:YES notifyWebView:YES];
+
+	return NO;
+}
+
+- (void)enterMessageKeyboardNavigationOrHistoryUp:(NSEvent *)e
+{
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u != nil &&
+		c != nil &&
+		[u supportsIRCv3RepliesAndReactionsForChannel:c] &&
+		c.viewController.viewIsLoaded)
+	{
+		self.isNavigatingMessagesWithKeyboard = YES;
+		[c.viewController performIRCv3KeyboardNavigationCommand:@"enter"];
+
+		return;
+	}
+
+	[self inputHistoryUpWithScrollCheck:e];
 }
 
 - (void)redirectKeyDown:(NSEvent *)e
@@ -1097,7 +1233,7 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 	[self registerInputSelector:@selector(focusWebview:) character:'l' modifiers:(NSEventModifierFlagOption | NSEventModifierFlagCommand)];
 
 	[self registerInputSelector:@selector(inputHistoryUpWithScrollCheck:) key:TXKeyUpArrowCode modifiers:0];
-	[self registerInputSelector:@selector(inputHistoryUpWithScrollCheck:) key:TXKeyUpArrowCode modifiers:NSEventModifierFlagOption];
+	[self registerSelector:@selector(enterMessageKeyboardNavigationOrHistoryUp:) key:TXKeyUpArrowCode modifiers:NSEventModifierFlagOption];
 
 	[self registerInputSelector:@selector(inputHistoryDownWithScrollCheck:) key:TXKeyDownArrowCode modifiers:0];
 	[self registerInputSelector:@selector(inputHistoryDownWithScrollCheck:) key:TXKeyDownArrowCode modifiers:NSEventModifierFlagOption];
@@ -2267,6 +2403,14 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 
 	if (itemChangedTo == itemChangedFrom) {
 		return;
+	}
+
+	if (self.isNavigatingMessagesWithKeyboard) {
+		self.isNavigatingMessagesWithKeyboard = NO;
+
+		if (itemChangedFrom.associatedChannel != nil) {
+			[itemChangedFrom.associatedChannel.viewController clearIRCv3KeyboardFocus];
+		}
 	}
 
 	/* Reset state of selections */

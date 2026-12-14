@@ -2200,6 +2200,24 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	[self evaluateFunction:@"SiliconIRCv3.markUnsentResolved" withArguments:@[token]];
 }
 
+- (void)performIRCv3KeyboardNavigationCommand:(NSString *)command
+{
+	if (self.terminating || self.viewIsLoaded == NO || command.length == 0) {
+		return;
+	}
+
+	[self evaluateFunction:@"SiliconIRCv3.keyboardCommand" withArguments:@[command]];
+}
+
+- (void)clearIRCv3KeyboardFocus
+{
+	if (self.terminating || self.viewIsLoaded == NO) {
+		return;
+	}
+
+	[self evaluateFunction:@"SiliconIRCv3.clearKeyboardFocus" withArguments:@[]];
+}
+
 - (void)logViewWebViewClosedUnexpectedly
 {
 	if (self.terminating) {
