@@ -232,8 +232,12 @@ NS_ASSUME_NONNULL_BEGIN
 			((self.realName == nil && objectCast.realName == nil) ||
 			 [self.realName isEqualToString:objectCast.realName]) &&
 
+			((self.accountName == nil && objectCast.accountName == nil) ||
+			 [self.accountName isEqualToString:objectCast.accountName]) &&
+
 			self.isAway == objectCast.isAway &&
-			self.isIRCop == objectCast.isIRCop);
+			self.isIRCop == objectCast.isIRCop &&
+			self.isBot == objectCast.isBot);
 }
 
 - (id)copyAsMutable:(BOOL)mutableCopy uniquing:(BOOL)uniquing
@@ -249,9 +253,11 @@ NS_ASSUME_NONNULL_BEGIN
 	object->_address = self->_address;
 
 	object->_realName = self->_realName;
+	object->_accountName = self->_accountName;
 
 	object->_isAway = self->_isAway;
 	object->_isIRCop = self->_isIRCop;
+	object->_isBot = self->_isBot;
 
 	return [object initOnCopy];
 }
@@ -402,8 +408,10 @@ NS_ASSUME_NONNULL_BEGIN
 @dynamic username;
 @dynamic address;
 @dynamic realName;
+@dynamic accountName;
 @dynamic isAway;
 @dynamic isIRCop;
+@dynamic isBot;
 
 - (instancetype)initWithClient:(IRCClient *)client
 {
@@ -450,6 +458,13 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 }
 
+- (void)setAccountName:(nullable NSString *)accountName
+{
+	if (self->_accountName != accountName) {
+		self->_accountName = [accountName copy];
+	}
+}
+
 - (void)setIsAway:(BOOL)isAway
 {
 	if (self->_isAway != isAway) {
@@ -461,6 +476,13 @@ NS_ASSUME_NONNULL_BEGIN
 {
 	if (self->_isIRCop != isIRCop) {
 		self->_isIRCop = isIRCop;
+	}
+}
+
+- (void)setIsBot:(BOOL)isBot
+{
+	if (self->_isBot != isBot) {
+		self->_isBot = isBot;
 	}
 }
 

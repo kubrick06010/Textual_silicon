@@ -1071,4 +1071,72 @@ NSString * _Nullable IRCv3PrependMessageTagsToLine(NSDictionary<NSString *, NSSt
 
 @end
 
+#pragma mark - IRCv3 User Identity & Metadata Helpers
+
+NSString * _Nullable IRCv3NormalizeAccountName(NSString * _Nullable rawAccount)
+{
+	if (rawAccount.length == 0 || [rawAccount isEqualToString:@"*"]) {
+		return nil;
+	}
+
+	return [rawAccount copy];
+}
+
+BOOL IRCv3WhoFlagsContainBotMode(NSString * _Nullable flags, NSString * _Nullable botModeSymbol)
+{
+	if (flags.length == 0 || botModeSymbol.length != 1) {
+		return NO;
+	}
+
+	return ([flags rangeOfString:botModeSymbol options:NSLiteralSearch].location != NSNotFound);
+}
+
+NSString * _Nullable IRCv3FormatThirdPartyInviteMessage(NSString *inviterNickname,
+														NSString *invitedNickname,
+														NSString *channelName)
+{
+	if (inviterNickname.length == 0 || invitedNickname.length == 0 || channelName.length == 0) {
+		return nil;
+	}
+
+	return [NSString stringWithFormat:@"%@ invited %@ into %@", inviterNickname, invitedNickname, channelName];
+}
+
+@interface IRCv3ExtendedJoinInfo ()
+@property (nonatomic, copy, readwrite) NSString *channelName;
+@property (nonatomic, assign, readwrite) BOOL hasExtendedInfo;
+@property (nonatomic, copy, readwrite, nullable) NSString *accountName;
+@property (nonatomic, copy, readwrite, nullable) NSString *realName;
+@end
+
+@implementation IRCv3ExtendedJoinInfo
+
++ (nullable instancetype)infoWithJoinParameters:(NSArray<NSString *> *)parameters
+{
+	if (parameters.count == 0) {
+		return nil;
+	}
+
+	NSString *channelName = parameters[0];
+
+	if (channelName.length == 0) {
+		return nil;
+	}
+
+	IRCv3ExtendedJoinInfo *info = [IRCv3ExtendedJoinInfo new];
+	info.channelName = channelName;
+
+	if (parameters.count >= 3) {
+		info.hasExtendedInfo = YES;
+		info.accountName = IRCv3NormalizeAccountName(parameters[1]);
+		info.realName = parameters[2];
+	} else {
+		info.hasExtendedInfo = NO;
+	}
+
+	return info;
+}
+
+@end
+
 NS_ASSUME_NONNULL_END

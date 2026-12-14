@@ -376,4 +376,73 @@
 	XCTAssertEqualObjects(inner.batchParameters, (@[@"#textual"]));
 }
 
+#pragma mark - User Identity & Metadata (Block 2)
+
+- (void)testAccountNormalizationAndMessageAccountAndBotTags
+{
+	XCTAssertEqualObjects(IRCv3NormalizeAccountName(@"alice"), @"alice");
+	XCTAssertNil(IRCv3NormalizeAccountName(@"*"));
+	XCTAssertNil(IRCv3NormalizeAccountName(@""));
+	XCTAssertNil(IRCv3NormalizeAccountName(nil));
+
+	IRCMessage *botMsg = [[IRCMessage alloc] initWithLine:@"@account=buildbot;bot;msgid=b1 :ci!bot@example.net PRIVMSG #dev :build green"];
+	XCTAssertNotNil(botMsg);
+	XCTAssertEqualObjects(botMsg.senderAccountName, @"buildbot");
+	XCTAssertTrue(botMsg.senderIsBot);
+
+	IRCMessage *draftBotMsg = [[IRCMessage alloc] initWithLine:@"@draft/bot :ci2!bot@example.net PRIVMSG #dev :ok"];
+	XCTAssertNotNil(draftBotMsg);
+	XCTAssertNil(draftBotMsg.senderAccountName);
+	XCTAssertTrue(draftBotMsg.senderIsBot);
+
+	IRCMessage *unauthMsg = [[IRCMessage alloc] initWithLine:@"@account=* :guest!u@h PRIVMSG #dev :hello"];
+	XCTAssertNotNil(unauthMsg);
+	XCTAssertNil(unauthMsg.senderAccountName);
+	XCTAssertFalse(unauthMsg.senderIsBot);
+}
+
+- (void)testExtendedJoinParsingClassicLoggedInAndLoggedOut
+{
+	IRCv3ExtendedJoinInfo *classic = [IRCv3ExtendedJoinInfo infoWithJoinParameters:@[@"#textual"]];
+	XCTAssertNotNil(classic);
+	XCTAssertEqualObjects(classic.channelName, @"#textual");
+	XCTAssertFalse(classic.hasExtendedInfo);
+	XCTAssertNil(classic.accountName);
+	XCTAssertNil(classic.realName);
+
+	IRCv3ExtendedJoinInfo *loggedIn = [IRCv3ExtendedJoinInfo infoWithJoinParameters:@[@"#textual", @"alice", @"Alice Example"]];
+	XCTAssertNotNil(loggedIn);
+	XCTAssertTrue(loggedIn.hasExtendedInfo);
+	XCTAssertEqualObjects(loggedIn.channelName, @"#textual");
+	XCTAssertEqualObjects(loggedIn.accountName, @"alice");
+	XCTAssertEqualObjects(loggedIn.realName, @"Alice Example");
+
+	IRCv3ExtendedJoinInfo *loggedOut = [IRCv3ExtendedJoinInfo infoWithJoinParameters:@[@"#textual", @"*", @"Guest User"]];
+	XCTAssertNotNil(loggedOut);
+	XCTAssertTrue(loggedOut.hasExtendedInfo);
+	XCTAssertNil(loggedOut.accountName);
+	XCTAssertEqualObjects(loggedOut.realName, @"Guest User");
+
+	XCTAssertNil([IRCv3ExtendedJoinInfo infoWithJoinParameters:@[]]);
+	XCTAssertNil([IRCv3ExtendedJoinInfo infoWithJoinParameters:@[@""]]);
+}
+
+- (void)testBotWhoFlagDetectionAndThirdPartyInviteFormatting
+{
+	/* Case-sensitive bot mode symbol matching in RPL_WHOREPLY flags */
+	XCTAssertTrue(IRCv3WhoFlagsContainBotMode(@"H*B@", @"B"));
+	XCTAssertTrue(IRCv3WhoFlagsContainBotMode(@"GB", @"B"));
+	XCTAssertFalse(IRCv3WhoFlagsContainBotMode(@"H*b@", @"B"));
+	XCTAssertFalse(IRCv3WhoFlagsContainBotMode(@"H@", @"B"));
+	XCTAssertFalse(IRCv3WhoFlagsContainBotMode(@"HB", nil));
+	XCTAssertFalse(IRCv3WhoFlagsContainBotMode(@"HB", @"BB"));
+
+	/* invite-notify third-party formatting */
+	XCTAssertEqualObjects(IRCv3FormatThirdPartyInviteMessage(@"alice", @"bob", @"#textual"),
+						  @"alice invited bob into #textual");
+	XCTAssertNil(IRCv3FormatThirdPartyInviteMessage(@"", @"bob", @"#textual"));
+	XCTAssertNil(IRCv3FormatThirdPartyInviteMessage(@"alice", @"", @"#textual"));
+	XCTAssertNil(IRCv3FormatThirdPartyInviteMessage(@"alice", @"bob", @""));
+}
+
 @end

@@ -58,8 +58,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly, copy, nullable) NSString *hostmask;
 @property (readonly, copy, nullable) NSString *hostmaskFragment; // -hostmask without nickname
 @property (readonly, copy, nullable) NSString *realName;
+@property (readonly, copy, nullable) NSString *accountName; // IRCv3 account name or nil when unauthenticated/unknown
 @property (readonly) BOOL isAway;
 @property (readonly) BOOL isIRCop;
+@property (readonly) BOOL isBot; // YES if identified as bot via IRCv3 @bot, BOT= ISUPPORT/WHO, or WHOIS 335
 
 @property (readonly, copy) NSString *banMask;
 
@@ -87,8 +89,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readwrite, nullable) NSString *username;
 @property (nonatomic, copy, readwrite, nullable) NSString *address;
 @property (nonatomic, copy, readwrite, nullable) NSString *realName;
+@property (nonatomic, copy, readwrite, nullable) NSString *accountName;
 @property (nonatomic, assign, readwrite) BOOL isAway;
 @property (nonatomic, assign, readwrite) BOOL isIRCop;
+@property (nonatomic, assign, readwrite) BOOL isBot;
 
 - (instancetype)initWithClient:(IRCClient *)client;
 @end

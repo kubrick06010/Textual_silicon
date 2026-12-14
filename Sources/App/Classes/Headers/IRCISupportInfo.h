@@ -72,6 +72,7 @@ typedef NS_ENUM(NSUInteger, IRCISupportInfoListType)
 @property (readonly, copy) NSDictionary<NSString *, NSArray *> *userModeSymbols;
 @property (readonly, copy, nullable) NSString *banExceptionModeSymbol;
 @property (readonly, copy, nullable) NSString *inviteExceptionModeSymbol;
+@property (readonly, copy, nullable) NSString *botModeSymbol; // IRCv3 BOT=<char> user mode symbol, if advertised
 @property (readonly, copy, nullable) NSString *serverAddress;
 @property (readonly, copy, nullable) NSString *networkName;
 @property (readonly, copy, nullable) NSString *networkNameFormatted;

@@ -66,6 +66,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readwrite) NSDictionary<NSString *, NSArray *> *userModeSymbols;
 @property (nonatomic, copy, readwrite, nullable) NSString *banExceptionModeSymbol;
 @property (nonatomic, copy, readwrite, nullable) NSString *inviteExceptionModeSymbol;
+@property (nonatomic, copy, readwrite, nullable) NSString *botModeSymbol;
 @property (nonatomic, copy, readwrite, nullable) NSString *networkName;
 @property (nonatomic, copy, readwrite, nullable) NSString *networkNameFormatted;
 @end
@@ -126,6 +127,7 @@ NS_ASSUME_NONNULL_BEGIN
 	};
 
 	self.statusMessageModeSymbols = @[];
+	self.botModeSymbol = nil;
 }
 
 - (void)processConfigurationData:(NSString *)configurationData
@@ -175,6 +177,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 				if (awayLength > 0) {
 					self.maximumAwayLength = awayLength;
+				}
+			} else if ([segmentKey isEqualToStringIgnoringCase:@"BOT"]) {
+				if (segmentValue.isModeSymbol) {
+					self.botModeSymbol = segmentValue;
+
+					[client enableCapability:ClientIRCv3SupportedCapabilityBotMode];
 				}
 			} else if ([segmentKey isEqualToStringIgnoringCase:@"CASEMAPPING"]) {
 				IRCNicknameCaseMapping caseMapping;
@@ -244,6 +252,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 		if ([segmentKey isEqualToStringIgnoringCase:@"-CASEMAPPING"]) {
 			self.nicknameCaseMapping = IRCNicknameCaseMappingRFC1459;
+		} else if ([segmentKey isEqualToStringIgnoringCase:@"-BOT"]) {
+			self.botModeSymbol = nil;
+
+			[client disableCapability:ClientIRCv3SupportedCapabilityBotMode];
 		} else if ([segmentKey isEqualToStringIgnoringCase:@"EXCEPTS"]) {
 			if (segmentValue.isModeSymbol) {
 				self.banExceptionModeSymbol = segmentValue;

@@ -5,7 +5,14 @@
 	<key>Reserved Information</key>
 	<dict>
 		<key>Next Index Value</key>
-		<real>1063</real>
+		<real>1065</real>
+	</dict>
+	<key>account</key>
+	<dict>
+		<key>indexValue</key>
+		<integer>1063</integer>
+		<key>outgoingColonIndex</key>
+		<integer>999</integer>
 	</dict>
 	<key>ack</key>
 	<dict>
@@ -242,6 +249,13 @@
 	<dict>
 		<key>indexValue</key>
 		<integer>1036</integer>
+		<key>outgoingColonIndex</key>
+		<integer>0</integer>
+	</dict>
+	<key>setname</key>
+	<dict>
+		<key>indexValue</key>
+		<integer>1064</integer>
 		<key>outgoingColonIndex</key>
 		<integer>0</integer>
 	</dict>

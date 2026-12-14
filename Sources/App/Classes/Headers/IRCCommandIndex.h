@@ -146,6 +146,7 @@ typedef NS_ENUM(NSUInteger, IRCLocalCommand) {
 
 /* Remote commands are server-side commands */
 typedef NS_ENUM(NSUInteger, IRCRemoteCommand) {
+	IRCRemoteCommandAccount = 1063,
 	IRCRemoteCommandAck = 1058,
 	IRCRemoteCommandAdchat = 1003,
 	IRCRemoteCommandAuthenticate = 1005,
@@ -181,6 +182,7 @@ typedef NS_ENUM(NSUInteger, IRCRemoteCommand) {
 	IRCRemoteCommandPrivmsg = 1035,
 	IRCRemoteCommandPrivmsgAction = 1002,
 	IRCRemoteCommandQuit = 1036,
+	IRCRemoteCommandSetname = 1064,
 	IRCRemoteCommandShun = 1045,
 	IRCRemoteCommandTagmsg = 1062,
 	IRCRemoteCommandTempshun = 1046,
