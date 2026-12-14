@@ -260,6 +260,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) IRCv3CapabilityNegotiator *capabilityNegotiator;
 @property (nonatomic, strong) IRCv3LabeledResponseTracker *labeledResponseTracker;
 @property (nonatomic, strong) IRCv3MessageDeduplicator *messageDeduplicator;
+@property (nonatomic, strong) IRCv3ReadMarkerTracker *readMarkerTracker;
 @property (nonatomic, strong) IRCClientRequestedCommands *requestedCommands;
 @property (nonatomic, strong) IRCIsonRoundCoordinator *isonRoundCoordinator;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCTimedCommand *> *timedCommands;
@@ -346,6 +347,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.capabilityNegotiator = [IRCv3CapabilityNegotiator new];
 	self.labeledResponseTracker = [IRCv3LabeledResponseTracker new];
 	self.messageDeduplicator = [IRCv3MessageDeduplicator new];
+	self.readMarkerTracker = [IRCv3ReadMarkerTracker new];
 
 	self.lastMessageServerTime = self.config.lastMessageServerTime;
 
@@ -440,6 +442,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.labeledResponseTracker = nil;
 	self.logFile = nil;
 	self.messageDeduplicator = nil;
+	self.readMarkerTracker = nil;
 	self.socket = nil;
 	self.supportInfo = nil;
 	self.timedCommands = nil;
@@ -1302,6 +1305,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	NSParameterAssert(channel != nil);
 
 	[self.messageDeduplicator clearTarget:channel.name];
+	[self.readMarkerTracker clearTarget:channel.name];
 
 	@synchronized(self.channelListPrivate) {
 		[self.channelListPrivate removeObjectIdenticalTo:channel];
@@ -2314,9 +2318,45 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	return [@"*" stringByAppendingString:nickname];
 }
 
+- (BOOL)_messageIsInChatHistoryBatch:(IRCMessage *)message
+{
+	IRCMessageBatchMessage *batch = message.parentBatchMessage;
+
+	while (batch != nil) {
+		if ([batch.batchType isEqualToStringIgnoringCase:@"chathistory"] ||
+			[batch.batchType isEqualToStringIgnoringCase:@"draft/chathistory"])
+		{
+			return YES;
+		}
+
+		batch = batch.parentBatchMessage;
+	}
+
+	return NO;
+}
+
+- (BOOL)_shouldSuppressUnreadStateForMessage:(IRCMessage *)message inChannel:(nullable IRCChannel *)channel
+{
+	if (channel == nil || [self _messageIsInChatHistoryBatch:message] == NO) {
+		return NO;
+	}
+
+	NSTimeInterval messageTs = message.receivedAt.timeIntervalSince1970;
+
+	if ([self.readMarkerTracker isMessageTimestampRead:messageTs forTarget:channel.name]) {
+		return YES;
+	}
+
+	return ([self.readMarkerTracker serverTimestampForTarget:channel.name] <= 0.0);
+}
+
 - (BOOL)isSafeToPostNotificationForMessage:(IRCMessage *)message inChannel:(nullable IRCChannel *)channel
 {
 	NSParameterAssert(message != nil);
+
+	if ([self _messageIsInChatHistoryBatch:message]) {
+		return NO;
+	}
 
 	if (self.isConnectedToZNC == NO) {
 		return YES;
@@ -2891,6 +2931,143 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self _updateLabeledResponseTimerState];
 }
 
+- (BOOL)requestChatHistory:(IRCv3ChatHistoryRequest *)request
+				completion:(nullable IRCv3LabeledResponseHandler)completion
+{
+	NSParameterAssert(request != nil);
+
+	if (self.isConnected == NO ||
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityChatHistory] == NO)
+	{
+		return NO;
+	}
+
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityLabeledResponse]) {
+		NSString *label = [self sendCommandWithLabel:@"CHATHISTORY"
+										   arguments:request.arguments
+											 timeout:IRCv3LabeledResponseDefaultTimeoutInterval
+										  completion:completion];
+
+		if (label != nil) {
+			return YES;
+		}
+	}
+
+	[self send:@"CHATHISTORY" arguments:request.arguments];
+
+	return YES;
+}
+
+- (BOOL)requestChatHistoryLatestForTarget:(NSString *)target
+								sinceDate:(nullable NSDate *)sinceDate
+									limit:(NSUInteger)limit
+							   completion:(nullable IRCv3LabeledResponseHandler)completion
+{
+	NSParameterAssert(target != nil);
+
+	NSString *reference = (sinceDate != nil) ? IRCv3ChatHistoryReferenceString(nil, sinceDate) : @"*";
+	IRCv3ChatHistoryRequest *request = [IRCv3ChatHistoryRequest latestRequestForTarget:target
+																			 reference:reference
+																				 limit:limit
+																		serverMaxLimit:self.supportInfo.maximumChatHistoryLimit];
+
+	if (request == nil) {
+		return NO;
+	}
+
+	return [self requestChatHistory:request completion:completion];
+}
+
+- (BOOL)requestChatHistoryBeforeForTarget:(NSString *)target
+					   referenceMessageId:(nullable NSString *)messageIdentifier
+							referenceDate:(nullable NSDate *)date
+									limit:(NSUInteger)limit
+							   completion:(nullable IRCv3LabeledResponseHandler)completion
+{
+	NSParameterAssert(target != nil);
+
+	NSString *reference = IRCv3ChatHistoryReferenceString(messageIdentifier, date);
+	IRCv3ChatHistoryRequest *request = [IRCv3ChatHistoryRequest beforeRequestForTarget:target
+																			 reference:reference
+																				 limit:limit
+																		serverMaxLimit:self.supportInfo.maximumChatHistoryLimit];
+
+	if (request == nil) {
+		return NO;
+	}
+
+	return [self requestChatHistory:request completion:completion];
+}
+
+- (void)queryReadMarkerForTarget:(NSString *)target
+{
+	NSParameterAssert(target != nil);
+
+	if (self.isLoggedIn == NO ||
+		target.length == 0 ||
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityReadMarker] == NO)
+	{
+		return;
+	}
+
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityLabeledResponse]) {
+		[self sendCommandWithLabel:@"MARKREAD"
+						 arguments:@[target]
+						   timeout:IRCv3LabeledResponseDefaultTimeoutInterval
+						completion:^BOOL(IRCv3LabeledResponse *response) {
+			/* Allow MARKREAD response to be processed normally by receiveMarkRead:. */
+			return NO;
+		}];
+
+		return;
+	}
+
+	[self send:@"MARKREAD", target, nil];
+}
+
+- (void)markChannelAsRead:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (self.isLoggedIn == NO ||
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityReadMarker] == NO)
+	{
+		return;
+	}
+
+	if ((channel.isChannel == NO && channel.isPrivateMessage == NO) ||
+		channel.isUtility ||
+		channel.isPrivateMessageForZNCUser)
+	{
+		return;
+	}
+
+	NSDate *lastLineDate = channel.lastLine.receivedAt;
+
+	if (lastLineDate == nil) {
+		return;
+	}
+
+	NSString *timestampParam = [self.readMarkerTracker markReadTimestampParameterIfAdvancingForTarget:channel.name date:lastLineDate];
+
+	if (timestampParam == nil) {
+		return;
+	}
+
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityLabeledResponse]) {
+		[self sendCommandWithLabel:@"MARKREAD"
+						 arguments:@[channel.name, timestampParam]
+						   timeout:IRCv3LabeledResponseDefaultTimeoutInterval
+						completion:^BOOL(IRCv3LabeledResponse *response) {
+			return NO;
+		}];
+
+		return;
+	}
+
+	[self send:@"MARKREAD", channel.name, timestampParam, nil];
+}
+
 #pragma mark -
 #pragma mark Sending Text
 
@@ -3328,6 +3505,29 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			} else {
 				[self printDebugInformation:TXTLS(@"IRC[7p9-rs]", capabilities)];
 			}
+
+			break;
+		}
+		case IRCLocalCommandChathistory: // Command: CHATHISTORY
+		{
+			if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityChatHistory] == NO) {
+				[self printDebugInformation:@"This server does not support IRCv3 chathistory."];
+
+				break;
+			}
+
+			IRCv3ChatHistoryRequest *request =
+			[IRCv3ChatHistoryRequest requestFromSlashCommandArguments:stringIn.string
+														defaultTarget:targetChannel.name
+													   serverMaxLimit:self.supportInfo.maximumChatHistoryLimit];
+
+			if (request == nil) {
+				[self printDebugInformation:@"Usage: /chathistory [limit | latest [target] [ref] [limit] | before|after|around [target] <ref> [limit] | between [target] <start> <end> [limit] | targets <timestamp=...> <timestamp=...> [limit]]"];
+
+				break;
+			}
+
+			[self requestChatHistory:request completion:nil];
 
 			break;
 		}
@@ -5958,6 +6158,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.capabilities = 0;
 	self.capabilityNegotiationIsPaused = NO;
 	[self.capabilityNegotiator reset];
+	[self.readMarkerTracker reset];
 
 	@synchronized (self.capabilitiesPending) {
 		[self.capabilitiesPending removeAllObjects];
@@ -6511,6 +6712,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 				break;
 			}
+			case IRCRemoteCommandMarkread: // Command: MARKREAD (read-marker)
+			{
+				[self receiveMarkRead:message];
+
+				break;
+			}
 			case IRCRemoteCommandFail: // Command: FAIL (standard-replies)
 			case IRCRemoteCommandWarn: // Command: WARN (standard-replies)
 			case IRCRemoteCommandNote: // Command: NOTE (standard-replies)
@@ -6890,7 +7097,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 				}
 			}
 
-			if (postEvent == NO) {
+			if (postEvent == NO || [self _shouldSuppressUnreadStateForMessage:m inChannel:channel]) {
 				return;
 			}
 
@@ -7033,7 +7240,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 				postEvent = [self notifyText:TXNotificationTypePrivateNotice lineType:lineType target:query nickname:sender text:text];
 			}
 
-			if (postEvent && query != nil) {
+			if (postEvent && query != nil && [self _shouldSuppressUnreadStateForMessage:m inChannel:query] == NO) {
 				[self setUnreadStateForChannel:query];
 			}
 		};
@@ -7083,7 +7290,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 				}
 			}
 
-			if (postEvent == NO) {
+			if (postEvent == NO || [self _shouldSuppressUnreadStateForMessage:m inChannel:query]) {
 				return;
 			}
 
@@ -7582,6 +7789,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		self.userHostmask = m.senderHostmask;
 
 		[mainWindow() reloadTreeItem:channel];
+
+		if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityReadMarker]) {
+			[self queryReadMarkerForTarget:channelName];
+		}
 	}
 	else // myself
 	{
@@ -8715,6 +8926,35 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self postReceivedMessage:m];
 }
 
+- (void)receiveMarkRead:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	IRCv3ReadMarkerEvent *event = [IRCv3ReadMarkerEvent eventWithParameters:m.params];
+
+	if (event != nil) {
+		[self.readMarkerTracker recordIncomingEvent:event];
+
+		if (event.hasTimestamp) {
+			IRCChannel *channel = [self findChannel:event.target];
+
+			if (channel != nil && channel.isUnread) {
+				NSTimeInterval latestTimestamp = channel.lastLine.receivedAt.timeIntervalSince1970;
+
+				if ([self.readMarkerTracker shouldClearLocalUnreadForTarget:channel.name
+												latestLocalMessageTimestamp:latestTimestamp])
+				{
+					[channel resetState];
+					[mainWindow() reloadTreeItem:channel];
+					[TVCDockIcon updateDockIcon];
+				}
+			}
+		}
+	}
+
+	[self postReceivedMessage:m];
+}
+
 #pragma mark -
 #pragma mark BATCH Command
 
@@ -8881,6 +9121,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			break;
 		}
+		case ClientIRCv3SupportedCapabilityChatHistory:
+		{
+			stringValue = @"chathistory";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityEchoMessage:
 		{
 			stringValue = @"echo-message";
@@ -8944,6 +9190,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		case ClientIRCv3SupportedCapabilityPlayback:
 		{
 			stringValue = @"playback";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityReadMarker:
+		{
+			stringValue = @"read-marker";
 
 			break;
 		}
@@ -9044,6 +9296,14 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		return ClientIRCv3SupportedCapabilityBatch;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"chghost"]) {
 		return ClientIRCv3SupportedCapabilityChangeHost;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"chathistory"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"draft/chathistory"])
+	{
+		return ClientIRCv3SupportedCapabilityChatHistory;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"read-marker"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"draft/read-marker"])
+	{
+		return ClientIRCv3SupportedCapabilityReadMarker;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"echo-message"]) {
 		return ClientIRCv3SupportedCapabilityEchoMessage;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"extended-join"]) {
@@ -9110,6 +9370,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	appendValue(ClientIRCv3SupportedCapabilityAwayNotify);
 	appendValue(ClientIRCv3SupportedCapabilityBatch);
 	appendValue(ClientIRCv3SupportedCapabilityChangeHost);
+	appendValue(ClientIRCv3SupportedCapabilityChatHistory);
 	appendValue(ClientIRCv3SupportedCapabilityEchoMessage);
 	appendValue(ClientIRCv3SupportedCapabilityExtendedJoin);
 	appendValue(ClientIRCv3SupportedCapabilityExtendedMonitor);
@@ -9121,6 +9382,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	appendValue(ClientIRCv3SupportedCapabilityMessageTags);
 	appendValue(ClientIRCv3SupportedCapabilityMultiPrefix);
 	appendValue(ClientIRCv3SupportedCapabilityPlayback);
+	appendValue(ClientIRCv3SupportedCapabilityReadMarker);
 	appendValue(ClientIRCv3SupportedCapabilityServerTime);
 	appendValue(ClientIRCv3SupportedCapabilitySetname);
 	appendValue(ClientIRCv3SupportedCapabilityStandardReplies);
@@ -9199,7 +9461,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	 [capabilityString isEqualToStringIgnoringCase:@"account-tag"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"away-notify"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"batch"]					||
+	 [capabilityString isEqualToStringIgnoringCase:@"chathistory"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"chghost"]					||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/chathistory"]		||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/read-marker"]		||
 	 [capabilityString isEqualToStringIgnoringCase:@"extended-join"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"extended-monitor"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"identify-ctcp"]			||
@@ -9208,6 +9473,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	 [capabilityString isEqualToStringIgnoringCase:@"labeled-response"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"message-tags"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"read-marker"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"sasl"]						||
 	 [capabilityString isEqualToStringIgnoringCase:@"server-time"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"setname"]					||
@@ -9296,9 +9562,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		return;
 	}
 
-	NSString *canonicalName = [self capabilityStringValue:capability] ?: token.name;
-
-	[self.capabilityNegotiator enqueueRequestForCapabilityNamed:canonicalName];
+	/* Request the exact capability name advertised by the server (e.g. draft/chathistory vs chathistory). */
+	[self.capabilityNegotiator enqueueRequestForCapabilityNamed:token.name.lowercaseString];
 }
 
 - (void)receiveCapabilityOrAuthenticationRequest:(IRCMessage *)m

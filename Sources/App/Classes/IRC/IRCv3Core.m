@@ -35,11 +35,13 @@
  *********************************************************************** */
 
 #import "../Headers/IRCv3Core.h"
+#import <time.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 NSTimeInterval const IRCv3LabeledResponseDefaultTimeoutInterval = 30.0;
 NSUInteger const IRCv3MessageDeduplicatorDefaultCapacityPerTarget = 1000;
+NSUInteger const IRCv3ChatHistoryDefaultLimit = 50;
 
 #pragma mark - IRCv3 Message Tags
 
@@ -1135,6 +1137,785 @@ NSString * _Nullable IRCv3FormatThirdPartyInviteMessage(NSString *inviterNicknam
 	}
 
 	return info;
+}
+
+@end
+
+#pragma mark - IRCv3 ISO-8601 UTC Timestamps
+
+NSString * _Nullable IRCv3FormatISOTimestamp(NSDate *date)
+{
+	if (date == nil) {
+		return nil;
+	}
+
+	double epoch = date.timeIntervalSince1970;
+
+	if (isfinite(epoch) == NO) {
+		return nil;
+	}
+
+	int64_t totalMillis = (int64_t)llround(epoch * 1000.0);
+	int64_t millis = totalMillis % 1000;
+	int64_t secs = totalMillis / 1000;
+
+	if (millis < 0) {
+		millis += 1000;
+		secs -= 1;
+	}
+
+	time_t timeValue = (time_t)secs;
+	struct tm utcTm;
+
+	if (gmtime_r(&timeValue, &utcTm) == NULL) {
+		return nil;
+	}
+
+	int year = utcTm.tm_year + 1900;
+
+	if (year < 0 || year > 9999) {
+		return nil;
+	}
+
+	return [NSString stringWithFormat:@"%04d-%02d-%02dT%02d:%02d:%02d.%03lldZ",
+			year,
+			utcTm.tm_mon + 1,
+			utcTm.tm_mday,
+			utcTm.tm_hour,
+			utcTm.tm_min,
+			utcTm.tm_sec,
+			(long long)millis];
+}
+
+static BOOL IRCv3ParseFixedDigits(const char *str, size_t count, int *outValue)
+{
+	int value = 0;
+
+	for (size_t i = 0; i < count; i++) {
+		char c = str[i];
+
+		if (c < '0' || c > '9') {
+			return NO;
+		}
+
+		value = (value * 10) + (c - '0');
+	}
+
+	*outValue = value;
+	return YES;
+}
+
+NSDate * _Nullable IRCv3ParseISOTimestamp(NSString * _Nullable timestampString)
+{
+	if (timestampString.length < 20) {
+		return nil;
+	}
+
+	const char *s = timestampString.UTF8String;
+
+	if (s == NULL) {
+		return nil;
+	}
+
+	size_t len = strlen(s);
+
+	if (len < 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[len - 1] != 'Z') {
+		return nil;
+	}
+
+	int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+
+	if (IRCv3ParseFixedDigits(s + 0, 4, &year) == NO ||
+		IRCv3ParseFixedDigits(s + 5, 2, &month) == NO ||
+		IRCv3ParseFixedDigits(s + 8, 2, &day) == NO ||
+		IRCv3ParseFixedDigits(s + 11, 2, &hour) == NO ||
+		IRCv3ParseFixedDigits(s + 14, 2, &minute) == NO ||
+		IRCv3ParseFixedDigits(s + 17, 2, &second) == NO)
+	{
+		return nil;
+	}
+
+	if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+		return nil;
+	}
+
+	double fractionalSeconds = 0.0;
+
+	if (len == 20) {
+		/* Exact YYYY-MM-DDThh:mm:ssZ */
+	} else if (len >= 22 && s[19] == '.') {
+		size_t fracLen = len - 21;
+
+		if (fracLen == 0 || fracLen > 9) {
+			return nil;
+		}
+
+		double scale = 0.1;
+
+		for (size_t i = 0; i < fracLen; i++) {
+			char c = s[20 + i];
+
+			if (c < '0' || c > '9') {
+				return nil;
+			}
+
+			fractionalSeconds += (double)(c - '0') * scale;
+			scale *= 0.1;
+		}
+	} else {
+		return nil;
+	}
+
+	struct tm utcTm;
+	memset(&utcTm, 0, sizeof(utcTm));
+	utcTm.tm_year = year - 1900;
+	utcTm.tm_mon = month - 1;
+	utcTm.tm_mday = day;
+	utcTm.tm_hour = hour;
+	utcTm.tm_min = minute;
+	utcTm.tm_sec = second;
+
+	time_t epochSecs = timegm(&utcTm);
+
+	/* Validate calendar normalization (rejects dates like Feb 30). */
+	struct tm verifyTm;
+
+	if (gmtime_r(&epochSecs, &verifyTm) == NULL ||
+		verifyTm.tm_year != (year - 1900) ||
+		verifyTm.tm_mon != (month - 1) ||
+		verifyTm.tm_mday != day ||
+		verifyTm.tm_hour != hour ||
+		verifyTm.tm_min != minute ||
+		verifyTm.tm_sec != second)
+	{
+		return nil;
+	}
+
+	return [NSDate dateWithTimeIntervalSince1970:((double)epochSecs + fractionalSeconds)];
+}
+
+#pragma mark - IRCv3 Chat History (draft/chathistory)
+
+NSUInteger IRCv3ClampChatHistoryLimit(NSUInteger requestedLimit, NSUInteger serverMaxLimit)
+{
+	NSUInteger limit = (requestedLimit > 0) ? requestedLimit : IRCv3ChatHistoryDefaultLimit;
+
+	if (serverMaxLimit > 0 && limit > serverMaxLimit) {
+		limit = serverMaxLimit;
+	}
+
+	return limit;
+}
+
+static BOOL IRCv3IsSafeWireToken(NSString * _Nullable token)
+{
+	if (token.length == 0) {
+		return NO;
+	}
+
+	if ([token rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) {
+		return NO;
+	}
+
+	return YES;
+}
+
+static BOOL IRCv3IsValidChatHistoryReference(NSString * _Nullable reference, BOOL allowWildcard)
+{
+	if (IRCv3IsSafeWireToken(reference) == NO) {
+		return NO;
+	}
+
+	if ([reference isEqualToString:@"*"]) {
+		return allowWildcard;
+	}
+
+	if ([reference hasPrefix:@"msgid="]) {
+		return (reference.length > 6);
+	}
+
+	if ([reference hasPrefix:@"timestamp="]) {
+		return (IRCv3ParseISOTimestamp([reference substringFromIndex:10]) != nil);
+	}
+
+	return NO;
+}
+
+static BOOL IRCv3ParsePositiveIntegerToken(NSString *token, NSUInteger *outValue)
+{
+	if (token.length == 0) {
+		return NO;
+	}
+
+	NSUInteger value = 0;
+
+	for (NSUInteger i = 0; i < token.length; i++) {
+		unichar c = [token characterAtIndex:i];
+
+		if (c < '0' || c > '9') {
+			return NO;
+		}
+
+		if (value > (NSUIntegerMax - 9) / 10) {
+			return NO;
+		}
+
+		value = (value * 10) + (NSUInteger)(c - '0');
+	}
+
+	if (value == 0) {
+		return NO;
+	}
+
+	*outValue = value;
+	return YES;
+}
+
+NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable messageIdentifier, NSDate * _Nullable timestamp)
+{
+	if (IRCv3IsSafeWireToken(messageIdentifier)) {
+		return [@"msgid=" stringByAppendingString:messageIdentifier];
+	}
+
+	if (timestamp != nil) {
+		NSString *iso = IRCv3FormatISOTimestamp(timestamp);
+
+		if (iso != nil) {
+			return [@"timestamp=" stringByAppendingString:iso];
+		}
+	}
+
+	return @"*";
+}
+
+@interface IRCv3ChatHistoryRequest ()
+@property (nonatomic, copy, readwrite) NSString *subcommand;
+@property (nonatomic, copy, readwrite, nullable) NSString *target;
+@property (nonatomic, copy, readwrite) NSArray<NSString *> *arguments;
+@end
+
+@implementation IRCv3ChatHistoryRequest
+
++ (instancetype)_requestWithSubcommand:(NSString *)subcommand
+								target:(nullable NSString *)target
+							 arguments:(NSArray<NSString *> *)arguments
+{
+	IRCv3ChatHistoryRequest *request = [IRCv3ChatHistoryRequest new];
+	request.subcommand = subcommand;
+	request.target = target;
+	request.arguments = arguments;
+
+	return request;
+}
+
++ (nullable instancetype)latestRequestForTarget:(NSString *)target
+									  reference:(nullable NSString *)reference
+										  limit:(NSUInteger)limit
+								 serverMaxLimit:(NSUInteger)serverMaxLimit
+{
+	if (IRCv3IsSafeWireToken(target) == NO) {
+		return nil;
+	}
+
+	NSString *effectiveRef = (reference.length > 0) ? reference : @"*";
+
+	if (IRCv3IsValidChatHistoryReference(effectiveRef, YES) == NO) {
+		return nil;
+	}
+
+	NSUInteger effectiveLimit = IRCv3ClampChatHistoryLimit(limit, serverMaxLimit);
+	NSString *limitString = [NSString stringWithFormat:@"%lu", (unsigned long)effectiveLimit];
+
+	return [self _requestWithSubcommand:@"LATEST"
+								 target:target
+							  arguments:@[@"LATEST", target, effectiveRef, limitString]];
+}
+
++ (nullable instancetype)beforeRequestForTarget:(NSString *)target
+									  reference:(NSString *)reference
+										  limit:(NSUInteger)limit
+								 serverMaxLimit:(NSUInteger)serverMaxLimit
+{
+	if (IRCv3IsSafeWireToken(target) == NO || IRCv3IsValidChatHistoryReference(reference, NO) == NO) {
+		return nil;
+	}
+
+	NSUInteger effectiveLimit = IRCv3ClampChatHistoryLimit(limit, serverMaxLimit);
+	NSString *limitString = [NSString stringWithFormat:@"%lu", (unsigned long)effectiveLimit];
+
+	return [self _requestWithSubcommand:@"BEFORE"
+								 target:target
+							  arguments:@[@"BEFORE", target, reference, limitString]];
+}
+
++ (nullable instancetype)afterRequestForTarget:(NSString *)target
+									 reference:(NSString *)reference
+										 limit:(NSUInteger)limit
+								serverMaxLimit:(NSUInteger)serverMaxLimit
+{
+	if (IRCv3IsSafeWireToken(target) == NO || IRCv3IsValidChatHistoryReference(reference, NO) == NO) {
+		return nil;
+	}
+
+	NSUInteger effectiveLimit = IRCv3ClampChatHistoryLimit(limit, serverMaxLimit);
+	NSString *limitString = [NSString stringWithFormat:@"%lu", (unsigned long)effectiveLimit];
+
+	return [self _requestWithSubcommand:@"AFTER"
+								 target:target
+							  arguments:@[@"AFTER", target, reference, limitString]];
+}
+
++ (nullable instancetype)aroundRequestForTarget:(NSString *)target
+									  reference:(NSString *)reference
+										  limit:(NSUInteger)limit
+								 serverMaxLimit:(NSUInteger)serverMaxLimit
+{
+	if (IRCv3IsSafeWireToken(target) == NO || IRCv3IsValidChatHistoryReference(reference, NO) == NO) {
+		return nil;
+	}
+
+	NSUInteger effectiveLimit = IRCv3ClampChatHistoryLimit(limit, serverMaxLimit);
+	NSString *limitString = [NSString stringWithFormat:@"%lu", (unsigned long)effectiveLimit];
+
+	return [self _requestWithSubcommand:@"AROUND"
+								 target:target
+							  arguments:@[@"AROUND", target, reference, limitString]];
+}
+
++ (nullable instancetype)betweenRequestForTarget:(NSString *)target
+								  startReference:(NSString *)startReference
+									endReference:(NSString *)endReference
+										   limit:(NSUInteger)limit
+								  serverMaxLimit:(NSUInteger)serverMaxLimit
+{
+	if (IRCv3IsSafeWireToken(target) == NO ||
+		IRCv3IsValidChatHistoryReference(startReference, YES) == NO ||
+		IRCv3IsValidChatHistoryReference(endReference, YES) == NO)
+	{
+		return nil;
+	}
+
+	NSUInteger effectiveLimit = IRCv3ClampChatHistoryLimit(limit, serverMaxLimit);
+	NSString *limitString = [NSString stringWithFormat:@"%lu", (unsigned long)effectiveLimit];
+
+	return [self _requestWithSubcommand:@"BETWEEN"
+								 target:target
+							  arguments:@[@"BETWEEN", target, startReference, endReference, limitString]];
+}
+
++ (nullable instancetype)targetsRequestWithStartTimestamp:(NSDate *)startDate
+											 endTimestamp:(NSDate *)endDate
+													limit:(NSUInteger)limit
+										   serverMaxLimit:(NSUInteger)serverMaxLimit
+{
+	NSString *startISO = IRCv3FormatISOTimestamp(startDate);
+	NSString *endISO = IRCv3FormatISOTimestamp(endDate);
+
+	if (startISO == nil || endISO == nil) {
+		return nil;
+	}
+
+	NSUInteger effectiveLimit = IRCv3ClampChatHistoryLimit(limit, serverMaxLimit);
+	NSString *limitString = [NSString stringWithFormat:@"%lu", (unsigned long)effectiveLimit];
+
+	return [self _requestWithSubcommand:@"TARGETS"
+								 target:nil
+							  arguments:@[@"TARGETS",
+										  [@"timestamp=" stringByAppendingString:startISO],
+										  [@"timestamp=" stringByAppendingString:endISO],
+										  limitString]];
+}
+
++ (nullable instancetype)requestFromSlashCommandArguments:(nullable NSString *)arguments
+											defaultTarget:(nullable NSString *)defaultTarget
+										   serverMaxLimit:(NSUInteger)serverMaxLimit
+{
+	NSMutableArray<NSString *> *tokens = [NSMutableArray array];
+
+	if (arguments.length > 0) {
+		NSArray<NSString *> *rawParts = [arguments componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+		for (NSString *part in rawParts) {
+			if (part.length > 0) {
+				[tokens addObject:part];
+			}
+		}
+	}
+
+	/* /chathistory -> LATEST <defaultTarget> * <defaultLimit> */
+	if (tokens.count == 0) {
+		if (defaultTarget.length == 0) {
+			return nil;
+		}
+
+		return [self latestRequestForTarget:defaultTarget reference:@"*" limit:0 serverMaxLimit:serverMaxLimit];
+	}
+
+	/* /chathistory <limit> -> LATEST <defaultTarget> * <limit> */
+	NSUInteger parsedLimit = 0;
+
+	if (tokens.count == 1 && IRCv3ParsePositiveIntegerToken(tokens[0], &parsedLimit)) {
+		if (defaultTarget.length == 0) {
+			return nil;
+		}
+
+		return [self latestRequestForTarget:defaultTarget reference:@"*" limit:parsedLimit serverMaxLimit:serverMaxLimit];
+	}
+
+	NSString *subcommand = tokens[0].uppercaseString;
+	NSArray<NSString *> *rest = [tokens subarrayWithRange:NSMakeRange(1, tokens.count - 1)];
+
+	if ([subcommand isEqualToString:@"LATEST"]) {
+		if (rest.count == 0) {
+			return (defaultTarget.length > 0)
+				? [self latestRequestForTarget:defaultTarget reference:@"*" limit:0 serverMaxLimit:serverMaxLimit]
+				: nil;
+		}
+
+		NSUInteger limitVal = 0;
+
+		if (rest.count == 1) {
+			if (IRCv3ParsePositiveIntegerToken(rest[0], &limitVal)) {
+				return (defaultTarget.length > 0)
+					? [self latestRequestForTarget:defaultTarget reference:@"*" limit:limitVal serverMaxLimit:serverMaxLimit]
+					: nil;
+			}
+
+			if (IRCv3IsValidChatHistoryReference(rest[0], YES)) {
+				return (defaultTarget.length > 0)
+					? [self latestRequestForTarget:defaultTarget reference:rest[0] limit:0 serverMaxLimit:serverMaxLimit]
+					: nil;
+			}
+
+			return [self latestRequestForTarget:rest[0] reference:@"*" limit:0 serverMaxLimit:serverMaxLimit];
+		}
+
+		if (rest.count == 2) {
+			if (IRCv3IsValidChatHistoryReference(rest[0], YES) && IRCv3ParsePositiveIntegerToken(rest[1], &limitVal)) {
+				return (defaultTarget.length > 0)
+					? [self latestRequestForTarget:defaultTarget reference:rest[0] limit:limitVal serverMaxLimit:serverMaxLimit]
+					: nil;
+			}
+
+			if (IRCv3ParsePositiveIntegerToken(rest[1], &limitVal)) {
+				return [self latestRequestForTarget:rest[0] reference:@"*" limit:limitVal serverMaxLimit:serverMaxLimit];
+			}
+
+			return [self latestRequestForTarget:rest[0] reference:rest[1] limit:0 serverMaxLimit:serverMaxLimit];
+		}
+
+		if (rest.count == 3 && IRCv3ParsePositiveIntegerToken(rest[2], &limitVal)) {
+			return [self latestRequestForTarget:rest[0] reference:rest[1] limit:limitVal serverMaxLimit:serverMaxLimit];
+		}
+
+		return nil;
+	}
+
+	if ([subcommand isEqualToString:@"BEFORE"] ||
+		[subcommand isEqualToString:@"AFTER"] ||
+		[subcommand isEqualToString:@"AROUND"])
+	{
+		NSString *target = nil;
+		NSString *reference = nil;
+		NSUInteger limitVal = 0;
+
+		if (rest.count == 1 && IRCv3IsValidChatHistoryReference(rest[0], NO)) {
+			target = defaultTarget;
+			reference = rest[0];
+		} else if (rest.count == 2) {
+			if (IRCv3IsValidChatHistoryReference(rest[0], NO) && IRCv3ParsePositiveIntegerToken(rest[1], &limitVal)) {
+				target = defaultTarget;
+				reference = rest[0];
+			} else {
+				target = rest[0];
+				reference = rest[1];
+			}
+		} else if (rest.count == 3 && IRCv3ParsePositiveIntegerToken(rest[2], &limitVal)) {
+			target = rest[0];
+			reference = rest[1];
+		} else {
+			return nil;
+		}
+
+		if (target.length == 0 || reference.length == 0) {
+			return nil;
+		}
+
+		if ([subcommand isEqualToString:@"BEFORE"]) {
+			return [self beforeRequestForTarget:target reference:reference limit:limitVal serverMaxLimit:serverMaxLimit];
+		} else if ([subcommand isEqualToString:@"AFTER"]) {
+			return [self afterRequestForTarget:target reference:reference limit:limitVal serverMaxLimit:serverMaxLimit];
+		} else {
+			return [self aroundRequestForTarget:target reference:reference limit:limitVal serverMaxLimit:serverMaxLimit];
+		}
+	}
+
+	if ([subcommand isEqualToString:@"BETWEEN"]) {
+		NSString *target = nil;
+		NSString *startRef = nil;
+		NSString *endRef = nil;
+		NSUInteger limitVal = 0;
+
+		if (rest.count == 2 &&
+			IRCv3IsValidChatHistoryReference(rest[0], YES) &&
+			IRCv3IsValidChatHistoryReference(rest[1], YES))
+		{
+			target = defaultTarget;
+			startRef = rest[0];
+			endRef = rest[1];
+		} else if (rest.count == 3) {
+			if (IRCv3IsValidChatHistoryReference(rest[0], YES) &&
+				IRCv3IsValidChatHistoryReference(rest[1], YES) &&
+				IRCv3ParsePositiveIntegerToken(rest[2], &limitVal))
+			{
+				target = defaultTarget;
+				startRef = rest[0];
+				endRef = rest[1];
+			} else {
+				target = rest[0];
+				startRef = rest[1];
+				endRef = rest[2];
+			}
+		} else if (rest.count == 4 && IRCv3ParsePositiveIntegerToken(rest[3], &limitVal)) {
+			target = rest[0];
+			startRef = rest[1];
+			endRef = rest[2];
+		} else {
+			return nil;
+		}
+
+		if (target.length == 0 || startRef.length == 0 || endRef.length == 0) {
+			return nil;
+		}
+
+		return [self betweenRequestForTarget:target
+							  startReference:startRef
+								endReference:endRef
+									   limit:limitVal
+							  serverMaxLimit:serverMaxLimit];
+	}
+
+	if ([subcommand isEqualToString:@"TARGETS"]) {
+		if (rest.count != 2 && rest.count != 3) {
+			return nil;
+		}
+
+		if (IRCv3IsValidChatHistoryReference(rest[0], NO) == NO ||
+			IRCv3IsValidChatHistoryReference(rest[1], NO) == NO ||
+			[rest[0] hasPrefix:@"timestamp="] == NO ||
+			[rest[1] hasPrefix:@"timestamp="] == NO)
+		{
+			return nil;
+		}
+
+		NSUInteger limitVal = 0;
+
+		if (rest.count == 3 && IRCv3ParsePositiveIntegerToken(rest[2], &limitVal) == NO) {
+			return nil;
+		}
+
+		NSUInteger effectiveLimit = IRCv3ClampChatHistoryLimit(limitVal, serverMaxLimit);
+		NSString *limitString = [NSString stringWithFormat:@"%lu", (unsigned long)effectiveLimit];
+
+		return [self _requestWithSubcommand:@"TARGETS"
+									 target:nil
+								  arguments:@[@"TARGETS", rest[0], rest[1], limitString]];
+	}
+
+	return nil;
+}
+
+@end
+
+#pragma mark - IRCv3 Read Marker (draft/read-marker / MARKREAD)
+
+static NSTimeInterval const IRCv3ReadMarkerTimestampEpsilon = 0.0005;
+
+@interface IRCv3ReadMarkerEvent ()
+@property (nonatomic, copy, readwrite) NSString *target;
+@property (nonatomic, assign, readwrite) BOOL hasTimestamp;
+@property (nonatomic, assign, readwrite) NSTimeInterval timestamp;
+@property (nonatomic, copy, readwrite, nullable) NSDate *date;
+@end
+
+@implementation IRCv3ReadMarkerEvent
+
++ (nullable instancetype)eventWithParameters:(NSArray<NSString *> *)parameters
+{
+	if (parameters.count < 2) {
+		return nil;
+	}
+
+	NSString *target = parameters[0];
+	NSString *markerParam = parameters[1];
+
+	if (IRCv3IsSafeWireToken(target) == NO || markerParam.length == 0) {
+		return nil;
+	}
+
+	IRCv3ReadMarkerEvent *event = [IRCv3ReadMarkerEvent new];
+	event.target = target;
+
+	if ([markerParam isEqualToString:@"*"]) {
+		event.hasTimestamp = NO;
+		event.timestamp = 0.0;
+		event.date = nil;
+
+		return event;
+	}
+
+	if ([markerParam hasPrefix:@"timestamp="] == NO) {
+		return nil;
+	}
+
+	NSDate *parsedDate = IRCv3ParseISOTimestamp([markerParam substringFromIndex:10]);
+
+	if (parsedDate == nil) {
+		return nil;
+	}
+
+	event.hasTimestamp = YES;
+	event.date = parsedDate;
+	event.timestamp = parsedDate.timeIntervalSince1970;
+
+	return event;
+}
+
+@end
+
+@interface IRCv3ReadMarkerTracker ()
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *serverTimestamps;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *lastSentTimestamps;
+@end
+
+@implementation IRCv3ReadMarkerTracker
+
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		self.serverTimestamps = [NSMutableDictionary dictionary];
+		self.lastSentTimestamps = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+- (void)reset
+{
+	@synchronized (self) {
+		[self.serverTimestamps removeAllObjects];
+		[self.lastSentTimestamps removeAllObjects];
+	}
+}
+
+- (void)clearTarget:(NSString *)targetName
+{
+	if (targetName.length == 0) {
+		return;
+	}
+
+	NSString *key = targetName.lowercaseString;
+
+	@synchronized (self) {
+		[self.serverTimestamps removeObjectForKey:key];
+		[self.lastSentTimestamps removeObjectForKey:key];
+	}
+}
+
+- (void)recordIncomingEvent:(IRCv3ReadMarkerEvent *)event
+{
+	NSParameterAssert(event != nil);
+
+	if (event.hasTimestamp == NO || event.target.length == 0) {
+		return;
+	}
+
+	NSString *key = event.target.lowercaseString;
+
+	@synchronized (self) {
+		NSTimeInterval existingServer = self.serverTimestamps[key].doubleValue;
+
+		if (event.timestamp > existingServer) {
+			self.serverTimestamps[key] = @(event.timestamp);
+		}
+
+		NSTimeInterval existingSent = self.lastSentTimestamps[key].doubleValue;
+
+		if (event.timestamp > existingSent) {
+			self.lastSentTimestamps[key] = @(event.timestamp);
+		}
+	}
+}
+
+- (NSTimeInterval)serverTimestampForTarget:(NSString *)targetName
+{
+	if (targetName.length == 0) {
+		return 0.0;
+	}
+
+	@synchronized (self) {
+		return self.serverTimestamps[targetName.lowercaseString].doubleValue;
+	}
+}
+
+- (BOOL)isMessageTimestampRead:(NSTimeInterval)messageTimestamp forTarget:(NSString *)targetName
+{
+	if (messageTimestamp <= 0.0 || targetName.length == 0) {
+		return NO;
+	}
+
+	NSTimeInterval serverTs = [self serverTimestampForTarget:targetName];
+
+	return (serverTs > 0.0 && messageTimestamp <= (serverTs + IRCv3ReadMarkerTimestampEpsilon));
+}
+
+- (BOOL)shouldClearLocalUnreadForTarget:(NSString *)targetName latestLocalMessageTimestamp:(NSTimeInterval)latestLocalTimestamp
+{
+	if (targetName.length == 0) {
+		return NO;
+	}
+
+	NSTimeInterval serverTs = [self serverTimestampForTarget:targetName];
+
+	if (serverTs <= 0.0) {
+		return NO;
+	}
+
+	return (latestLocalTimestamp <= 0.0 || latestLocalTimestamp <= (serverTs + IRCv3ReadMarkerTimestampEpsilon));
+}
+
+- (nullable NSString *)markReadTimestampParameterIfAdvancingForTarget:(NSString *)targetName date:(nullable NSDate *)date
+{
+	if (targetName.length == 0 || date == nil) {
+		return nil;
+	}
+
+	NSTimeInterval candidate = date.timeIntervalSince1970;
+
+	if (isfinite(candidate) == NO || candidate <= 0.0) {
+		return nil;
+	}
+
+	NSString *iso = IRCv3FormatISOTimestamp(date);
+
+	if (iso == nil) {
+		return nil;
+	}
+
+	NSString *key = targetName.lowercaseString;
+
+	@synchronized (self) {
+		NSTimeInterval watermark = MAX(self.serverTimestamps[key].doubleValue,
+									   self.lastSentTimestamps[key].doubleValue);
+
+		if (candidate <= (watermark + IRCv3ReadMarkerTimestampEpsilon)) {
+			return nil;
+		}
+
+		self.lastSentTimestamps[key] = @(candidate);
+	}
+
+	return [@"timestamp=" stringByAppendingString:iso];
 }
 
 @end

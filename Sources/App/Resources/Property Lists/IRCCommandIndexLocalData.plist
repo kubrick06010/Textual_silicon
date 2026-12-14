@@ -5,7 +5,7 @@
 	<key>Reserved Information</key>
 	<dict>
 		<key>Next Index Value</key>
-		<real>5119</real>
+		<real>5120</real>
 	</dict>
 	<key>adchat</key>
 	<dict>
@@ -97,6 +97,15 @@
 		<false/>
 		<key>indexValue</key>
 		<integer>5007</integer>
+	</dict>
+	<key>chathistory</key>
+	<dict>
+		<key>developerModeOnly</key>
+		<false/>
+		<key>indexValue</key>
+		<integer>5119</integer>
+		<key>arguments</key>
+		<string>[latest|before|after|around|between|targets] ...</string>
 	</dict>
 	<key>chatops</key>
 	<dict>

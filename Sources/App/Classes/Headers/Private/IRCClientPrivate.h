@@ -143,6 +143,24 @@ enum {
 								  arguments:(nullable NSArray<NSString *> *)arguments
 									timeout:(NSTimeInterval)timeout
 								 completion:(nullable IRCv3LabeledResponseHandler)completion;
+
+/* IRCv3 chathistory & read-marker helpers */
+- (BOOL)requestChatHistory:(IRCv3ChatHistoryRequest *)request
+				completion:(nullable IRCv3LabeledResponseHandler)completion;
+
+- (BOOL)requestChatHistoryLatestForTarget:(NSString *)target
+								sinceDate:(nullable NSDate *)sinceDate
+									limit:(NSUInteger)limit
+							   completion:(nullable IRCv3LabeledResponseHandler)completion;
+
+- (BOOL)requestChatHistoryBeforeForTarget:(NSString *)target
+					   referenceMessageId:(nullable NSString *)messageIdentifier
+							referenceDate:(nullable NSDate *)date
+									limit:(NSUInteger)limit
+							   completion:(nullable IRCv3LabeledResponseHandler)completion;
+
+- (void)queryReadMarkerForTarget:(NSString *)target;
+- (void)markChannelAsRead:(IRCChannel *)channel;
 @end
 
 NS_ASSUME_NONNULL_END

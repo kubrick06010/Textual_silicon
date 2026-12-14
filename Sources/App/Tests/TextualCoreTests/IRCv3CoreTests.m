@@ -445,4 +445,106 @@
 	XCTAssertNil(IRCv3FormatThirdPartyInviteMessage(@"alice", @"bob", @""));
 }
 
+#pragma mark - ISO-8601 Timestamps, Chat History & Read Marker (Block 3)
+
+- (void)testISOTimestampFormattingParsingAndValidation
+{
+	NSDate *parsed = IRCv3ParseISOTimestamp(@"2026-12-14T03:45:12.345Z");
+	XCTAssertNotNil(parsed);
+	XCTAssertEqualObjects(IRCv3FormatISOTimestamp(parsed), @"2026-12-14T03:45:12.345Z");
+
+	/* Also accepts whole-second UTC ISO-8601 */
+	NSDate *wholeSec = IRCv3ParseISOTimestamp(@"2026-12-14T03:45:12Z");
+	XCTAssertNotNil(wholeSec);
+	XCTAssertEqualObjects(IRCv3FormatISOTimestamp(wholeSec), @"2026-12-14T03:45:12.000Z");
+
+	/* 999.9ms rounds cleanly into next second, never .1000Z */
+	NSDate *carryDate = [NSDate dateWithTimeIntervalSince1970:(wholeSec.timeIntervalSince1970 + 0.9999)];
+	XCTAssertEqualObjects(IRCv3FormatISOTimestamp(carryDate), @"2026-12-14T03:45:13.000Z");
+
+	/* Rejects malformed or impossible calendar dates */
+	XCTAssertNil(IRCv3ParseISOTimestamp(@"2026-02-30T12:00:00.000Z"));
+	XCTAssertNil(IRCv3ParseISOTimestamp(@"2026-13-01T00:00:00Z"));
+	XCTAssertNil(IRCv3ParseISOTimestamp(@"not-a-timestamp"));
+	XCTAssertNil(IRCv3ParseISOTimestamp(nil));
+}
+
+- (void)testChatHistoryRequestBuildingClampingAndSlashCommandParsing
+{
+	XCTAssertEqual(IRCv3ClampChatHistoryLimit(0, 0), 50U);
+	XCTAssertEqual(IRCv3ClampChatHistoryLimit(100, 50), 50U);
+	XCTAssertEqual(IRCv3ClampChatHistoryLimit(25, 100), 25U);
+	XCTAssertEqual(IRCv3ClampChatHistoryLimit(200, 0), 200U);
+
+	NSDate *refDate = IRCv3ParseISOTimestamp(@"2026-12-14T01:00:00.000Z");
+	XCTAssertEqualObjects(IRCv3ChatHistoryReferenceString(@"m42", refDate), @"msgid=m42");
+	XCTAssertEqualObjects(IRCv3ChatHistoryReferenceString(nil, refDate), @"timestamp=2026-12-14T01:00:00.000Z");
+	XCTAssertEqualObjects(IRCv3ChatHistoryReferenceString(nil, nil), @"*");
+
+	/* Slash command shorthand forms */
+	IRCv3ChatHistoryRequest *def = [IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"" defaultTarget:@"#textual" serverMaxLimit:100];
+	XCTAssertEqualObjects(def.arguments, (@[@"LATEST", @"#textual", @"*", @"50"]));
+
+	IRCv3ChatHistoryRequest *clamped = [IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"200" defaultTarget:@"#textual" serverMaxLimit:50];
+	XCTAssertEqualObjects(clamped.arguments, (@[@"LATEST", @"#textual", @"*", @"50"]));
+
+	IRCv3ChatHistoryRequest *beforeShort = [IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"before msgid=abc 20" defaultTarget:@"#textual" serverMaxLimit:100];
+	XCTAssertEqualObjects(beforeShort.arguments, (@[@"BEFORE", @"#textual", @"msgid=abc", @"20"]));
+
+	IRCv3ChatHistoryRequest *betweenExplicit = [IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"between #irc timestamp=2026-12-14T00:00:00.000Z * 30" defaultTarget:@"#textual" serverMaxLimit:100];
+	XCTAssertEqualObjects(betweenExplicit.arguments, (@[@"BETWEEN", @"#irc", @"timestamp=2026-12-14T00:00:00.000Z", @"*", @"30"]));
+
+	IRCv3ChatHistoryRequest *targetsReq = [IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"targets timestamp=2026-12-13T00:00:00.000Z timestamp=2026-12-14T00:00:00.000Z 15" defaultTarget:nil serverMaxLimit:100];
+	XCTAssertEqualObjects(targetsReq.arguments, (@[@"TARGETS", @"timestamp=2026-12-13T00:00:00.000Z", @"timestamp=2026-12-14T00:00:00.000Z", @"15"]));
+
+	/* Rejects invalid refs or missing target */
+	XCTAssertNil([IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"" defaultTarget:nil serverMaxLimit:100]);
+	XCTAssertNil([IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"before #textual * 10" defaultTarget:@"#textual" serverMaxLimit:100]);
+	XCTAssertNil([IRCv3ChatHistoryRequest requestFromSlashCommandArguments:@"unknown #textual" defaultTarget:@"#textual" serverMaxLimit:100]);
+}
+
+- (void)testReadMarkerEventParsingMonotonicSyncAndUnreadDecisions
+{
+	/* Parse MARKREAD with timestamp and wildcard */
+	IRCv3ReadMarkerEvent *wild = [IRCv3ReadMarkerEvent eventWithParameters:@[@"#textual", @"*"]];
+	XCTAssertNotNil(wild);
+	XCTAssertEqualObjects(wild.target, @"#textual");
+	XCTAssertFalse(wild.hasTimestamp);
+	XCTAssertNil(wild.date);
+
+	IRCv3ReadMarkerEvent *marked = [IRCv3ReadMarkerEvent eventWithParameters:@[@"#textual", @"timestamp=2026-12-14T02:00:00.000Z"]];
+	XCTAssertNotNil(marked);
+	XCTAssertTrue(marked.hasTimestamp);
+	XCTAssertNotNil(marked.date);
+
+	/* Rejects malformed MARKREAD */
+	XCTAssertNil(([IRCv3ReadMarkerEvent eventWithParameters:@[@"#textual"]]));
+	XCTAssertNil(([IRCv3ReadMarkerEvent eventWithParameters:@[@"#textual", @"timestamp=invalid"]]));
+
+	IRCv3ReadMarkerTracker *tracker = [IRCv3ReadMarkerTracker new];
+	[tracker recordIncomingEvent:marked];
+
+	NSDate *older = IRCv3ParseISOTimestamp(@"2026-12-14T01:55:00.000Z");
+	NSDate *exact = IRCv3ParseISOTimestamp(@"2026-12-14T02:00:00.000Z");
+	NSDate *newer = IRCv3ParseISOTimestamp(@"2026-12-14T02:05:00.000Z");
+
+	/* Read vs unread checks */
+	XCTAssertTrue([tracker isMessageTimestampRead:older.timeIntervalSince1970 forTarget:@"#TEXTUAL"]);
+	XCTAssertTrue([tracker isMessageTimestampRead:exact.timeIntervalSince1970 forTarget:@"#textual"]);
+	XCTAssertFalse([tracker isMessageTimestampRead:newer.timeIntervalSince1970 forTarget:@"#textual"]);
+	XCTAssertTrue([tracker shouldClearLocalUnreadForTarget:@"#textual" latestLocalMessageTimestamp:exact.timeIntervalSince1970]);
+	XCTAssertFalse([tracker shouldClearLocalUnreadForTarget:@"#textual" latestLocalMessageTimestamp:newer.timeIntervalSince1970]);
+
+	/* Outgoing MARKREAD advances monotonically and suppresses redundant sends */
+	XCTAssertNil([tracker markReadTimestampParameterIfAdvancingForTarget:@"#textual" date:older]);
+	XCTAssertNil([tracker markReadTimestampParameterIfAdvancingForTarget:@"#textual" date:exact]);
+	XCTAssertEqualObjects([tracker markReadTimestampParameterIfAdvancingForTarget:@"#textual" date:newer],
+						  @"timestamp=2026-12-14T02:05:00.000Z");
+	/* Repeating the same timestamp does NOT re-send */
+	XCTAssertNil([tracker markReadTimestampParameterIfAdvancingForTarget:@"#textual" date:newer]);
+
+	[tracker reset];
+	XCTAssertEqual([tracker serverTimestampForTarget:@"#textual"], 0.0);
+}
+
 @end

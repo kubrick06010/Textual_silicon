@@ -214,4 +214,84 @@ FOUNDATION_EXPORT NSString * _Nullable IRCv3FormatThirdPartyInviteMessage(NSStri
 + (nullable instancetype)infoWithJoinParameters:(NSArray<NSString *> *)parameters;
 @end
 
+#pragma mark - IRCv3 ISO-8601 UTC Timestamps
+
+/* Formats/parses IRCv3 server-time / chathistory / read-marker UTC ISO-8601 timestamps
+ * (YYYY-MM-DDThh:mm:ss.sssZ; parser also accepts YYYY-MM-DDThh:mm:ssZ). */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3FormatISOTimestamp(NSDate *date);
+FOUNDATION_EXPORT NSDate * _Nullable IRCv3ParseISOTimestamp(NSString * _Nullable timestampString);
+
+#pragma mark - IRCv3 Chat History (draft/chathistory)
+
+FOUNDATION_EXPORT NSUInteger const IRCv3ChatHistoryDefaultLimit;
+
+FOUNDATION_EXPORT NSUInteger IRCv3ClampChatHistoryLimit(NSUInteger requestedLimit, NSUInteger serverMaxLimit);
+FOUNDATION_EXPORT NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable messageIdentifier, NSDate * _Nullable timestamp);
+
+@interface IRCv3ChatHistoryRequest : NSObject
+@property (readonly, copy) NSString *subcommand;
+@property (readonly, copy, nullable) NSString *target;
+@property (readonly, copy) NSArray<NSString *> *arguments;
+
++ (nullable instancetype)latestRequestForTarget:(NSString *)target
+									  reference:(nullable NSString *)reference
+										  limit:(NSUInteger)limit
+								 serverMaxLimit:(NSUInteger)serverMaxLimit;
+
++ (nullable instancetype)beforeRequestForTarget:(NSString *)target
+									  reference:(NSString *)reference
+										  limit:(NSUInteger)limit
+								 serverMaxLimit:(NSUInteger)serverMaxLimit;
+
++ (nullable instancetype)afterRequestForTarget:(NSString *)target
+									 reference:(NSString *)reference
+										 limit:(NSUInteger)limit
+								serverMaxLimit:(NSUInteger)serverMaxLimit;
+
++ (nullable instancetype)aroundRequestForTarget:(NSString *)target
+									  reference:(NSString *)reference
+										  limit:(NSUInteger)limit
+								 serverMaxLimit:(NSUInteger)serverMaxLimit;
+
++ (nullable instancetype)betweenRequestForTarget:(NSString *)target
+								  startReference:(NSString *)startReference
+									endReference:(NSString *)endReference
+										   limit:(NSUInteger)limit
+								  serverMaxLimit:(NSUInteger)serverMaxLimit;
+
++ (nullable instancetype)targetsRequestWithStartTimestamp:(NSDate *)startDate
+											 endTimestamp:(NSDate *)endDate
+													limit:(NSUInteger)limit
+										   serverMaxLimit:(NSUInteger)serverMaxLimit;
+
++ (nullable instancetype)requestFromSlashCommandArguments:(nullable NSString *)arguments
+											defaultTarget:(nullable NSString *)defaultTarget
+										   serverMaxLimit:(NSUInteger)serverMaxLimit;
+@end
+
+#pragma mark - IRCv3 Read Marker (draft/read-marker / MARKREAD)
+
+@interface IRCv3ReadMarkerEvent : NSObject
+@property (readonly, copy) NSString *target;
+@property (readonly) BOOL hasTimestamp;
+@property (readonly) NSTimeInterval timestamp;
+@property (readonly, copy, nullable) NSDate *date;
+
++ (nullable instancetype)eventWithParameters:(NSArray<NSString *> *)parameters;
+@end
+
+@interface IRCv3ReadMarkerTracker : NSObject
+- (void)reset;
+- (void)clearTarget:(NSString *)targetName;
+
+- (void)recordIncomingEvent:(IRCv3ReadMarkerEvent *)event;
+- (NSTimeInterval)serverTimestampForTarget:(NSString *)targetName;
+
+- (BOOL)isMessageTimestampRead:(NSTimeInterval)messageTimestamp forTarget:(NSString *)targetName;
+- (BOOL)shouldClearLocalUnreadForTarget:(NSString *)targetName latestLocalMessageTimestamp:(NSTimeInterval)latestLocalTimestamp;
+
+/* Returns "timestamp=<ISO>" only when date strictly advances past both server and last-sent markers. */
+- (nullable NSString *)markReadTimestampParameterIfAdvancingForTarget:(NSString *)targetName date:(nullable NSDate *)date;
+@end
+
 NS_ASSUME_NONNULL_END
