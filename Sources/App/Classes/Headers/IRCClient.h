@@ -107,6 +107,7 @@ TEXTUAL_EXTERN NSNotificationName const IRCClientDidDisconnectNotification;
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientUserNicknameChangedNotification;
 TEXTUAL_EXTERN NSNotificationName const IRCClientTypingStateDidChangeNotification;
+TEXTUAL_EXTERN NSNotificationName const IRCClientReplyDraftDidChangeNotification;
 
 @interface IRCClient : IRCTreeItem <IRCConnectionDelegate>
 @property (readonly, copy) IRCClientConfig *config;

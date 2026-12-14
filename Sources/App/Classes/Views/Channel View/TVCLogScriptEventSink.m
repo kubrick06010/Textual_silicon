@@ -47,8 +47,9 @@
 #import "THOPluginDispatcherPrivate.h"
 #import "THOPluginManagerPrivate.h"
 #import "THOPluginProtocolPrivate.h"
-#import "IRCClient.h"
+#import "IRCClientPrivate.h"
 #import "IRCChannel.h"
+#import "IRCv3Core.h"
 #import "IRCUserNicknameColorStyleGeneratorPrivate.h"
 #import "IRCWorld.h"
 #import "TVCMainWindow.h"
@@ -845,6 +846,60 @@ NS_ASSUME_NONNULL_BEGIN
 			}];
 }
 
+- (void)beginReplyToMessage:(id)inputData inWebView:(id)webView
+{
+	[self processInputData:inputData
+				 forCaller:@"app.beginReplyToMessage()"
+				 inWebView:webView
+			  withSelector:@selector(_beginReplyToMessage:)
+	  minimumArgumentCount:1
+			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				if (argumentIndex == 0) {
+					return [argument isKindOfClass:[NSString class]];
+				}
+
+				return ([argument isKindOfClass:[NSNull class]] ||
+						[argument isKindOfClass:[NSString class]]);
+			}];
+}
+
+- (void)sendReactionToMessage:(id)inputData inWebView:(id)webView
+{
+	[self processInputData:inputData
+				 forCaller:@"app.sendReactionToMessage()"
+				 inWebView:webView
+			  withSelector:@selector(_sendReactionToMessage:)
+	  minimumArgumentCount:2
+			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				return [argument isKindOfClass:[NSString class]];
+			}];
+}
+
+- (void)promptReactionForMessage:(id)inputData inWebView:(id)webView
+{
+	[self processInputData:inputData
+				 forCaller:@"app.promptReactionForMessage()"
+				 inWebView:webView
+			  withSelector:@selector(_promptReactionForMessage:)
+	  minimumArgumentCount:1
+			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				return [argument isKindOfClass:[NSString class]];
+			}];
+}
+
+- (void)setContextMessage:(id)inputData inWebView:(id)webView
+{
+	[self processInputData:inputData
+				 forCaller:@"app.setContextMessage()"
+				 inWebView:webView
+			  withSelector:@selector(_setContextMessage:)
+	  minimumArgumentCount:1
+			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				return ([argument isKindOfClass:[NSNull class]] ||
+						[argument isKindOfClass:[NSString class]]);
+			}];
+}
+
 - (void)sidebarInversionIsEnabled:(id)inputData inWebView:(id)webView
 {
 	[self processInputData:inputData
@@ -1540,6 +1595,104 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_finishedLayingOutView:(TVCLogScriptEventSinkContext *)context
 {
 	[context.webView setViewFinishedLayout];
+}
+
+static NSString * _Nullable TVCLogScriptPlainStringArgument(NSArray *arguments, NSUInteger index)
+{
+	if (index >= arguments.count) {
+		return nil;
+	}
+
+	id value = arguments[index];
+
+	return [value isKindOfClass:[NSString class]] ? value : nil;
+}
+
+- (void)_beginReplyToMessage:(TVCLogScriptEventSinkContext *)context
+{
+	IRCClient *client = context.associatedClient;
+	IRCChannel *channel = context.associatedChannel;
+
+	if (client == nil || channel == nil || [client supportsIRCv3RepliesAndReactionsForChannel:channel] == NO) {
+		return;
+	}
+
+	NSArray *arguments = context.arguments;
+	NSString *messageIdentifier = TVCLogScriptPlainStringArgument(arguments, 0);
+	NSString *senderNickname = TVCLogScriptPlainStringArgument(arguments, 1);
+	NSString *messagePreview = TVCLogScriptPlainStringArgument(arguments, 2);
+
+	if (messageIdentifier.length == 0) {
+		return;
+	}
+
+	IRCv3ReplyDraft *draft = [IRCv3ReplyDraft draftWithMessageIdentifier:messageIdentifier
+														  senderNickname:senderNickname
+														  messagePreview:messagePreview];
+
+	if (draft != nil) {
+		[client setPendingReplyDraft:draft forChannel:channel];
+	}
+}
+
+- (void)_sendReactionToMessage:(TVCLogScriptEventSinkContext *)context
+{
+	IRCClient *client = context.associatedClient;
+	IRCChannel *channel = context.associatedChannel;
+
+	if (client == nil || channel == nil || [client supportsIRCv3RepliesAndReactionsForChannel:channel] == NO) {
+		return;
+	}
+
+	NSArray *arguments = context.arguments;
+	NSString *messageIdentifier = TVCLogScriptPlainStringArgument(arguments, 0);
+	NSString *reactionValue = TVCLogScriptPlainStringArgument(arguments, 1);
+
+	if (messageIdentifier.length == 0 || reactionValue.length == 0) {
+		return;
+	}
+
+	[client sendReaction:reactionValue toMessageIdentifier:messageIdentifier inChannel:channel];
+}
+
+- (void)_promptReactionForMessage:(TVCLogScriptEventSinkContext *)context
+{
+	IRCClient *client = context.associatedClient;
+	IRCChannel *channel = context.associatedChannel;
+
+	if (client == nil || channel == nil || [client supportsIRCv3RepliesAndReactionsForChannel:channel] == NO) {
+		return;
+	}
+
+	NSString *messageIdentifier = TVCLogScriptPlainStringArgument(context.arguments, 0);
+
+	if (messageIdentifier.length == 0) {
+		return;
+	}
+
+	[context.webViewPolicy promptCustomReactionForClient:client
+												 channel:channel
+									   messageIdentifier:messageIdentifier];
+}
+
+- (void)_setContextMessage:(TVCLogScriptEventSinkContext *)context
+{
+	NSArray *arguments = context.arguments;
+	NSString *messageIdentifier = TVCLogScriptPlainStringArgument(arguments, 0);
+
+	if (messageIdentifier.length == 0) {
+		context.webViewPolicy.contextMessageDraft = nil;
+
+		return;
+	}
+
+	NSString *senderNickname = TVCLogScriptPlainStringArgument(arguments, 1);
+	NSString *messagePreview = TVCLogScriptPlainStringArgument(arguments, 2);
+
+	context.webViewPolicy.contextMessageDraft =
+	[IRCv3ReplyDraft draftWithMessageIdentifier:messageIdentifier
+								 senderNickname:senderNickname
+								 messagePreview:messagePreview];
 }
 
 @end

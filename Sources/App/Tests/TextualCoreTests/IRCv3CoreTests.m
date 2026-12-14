@@ -547,4 +547,139 @@
 	XCTAssertEqual([tracker serverTimestampForTarget:@"#textual"], 0.0);
 }
 
+#pragma mark - Replies (+reply) & Reactions (+draft/react)
+
+- (void)testReplyAndReactionTagValidationAndExtraction
+{
+	XCTAssertTrue(IRCv3IsValidMessageIdentifier(@"abc-123_XYZ"));
+	XCTAssertFalse(IRCv3IsValidMessageIdentifier(nil));
+	XCTAssertFalse(IRCv3IsValidMessageIdentifier(@""));
+	XCTAssertFalse(IRCv3IsValidMessageIdentifier(@"has space"));
+	XCTAssertFalse(IRCv3IsValidMessageIdentifier(@"semi;colon"));
+	XCTAssertFalse(IRCv3IsValidMessageIdentifier(@"line\nbreak"));
+
+	XCTAssertTrue(IRCv3IsValidReactionValue(@"\U0001F44D"));
+	XCTAssertTrue(IRCv3IsValidReactionValue(@"\u2764\uFE0F"));
+	XCTAssertTrue(IRCv3IsValidReactionValue(@"\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"));
+	XCTAssertFalse(IRCv3IsValidReactionValue(nil));
+	XCTAssertFalse(IRCv3IsValidReactionValue(@""));
+	XCTAssertFalse(IRCv3IsValidReactionValue(@"two words"));
+	XCTAssertFalse(IRCv3IsValidReactionValue(@"semi;colon"));
+	XCTAssertFalse(IRCv3IsValidReactionValue(@"<b>hi</b>"));
+
+	NSDictionary<NSString *, NSString *> *bothReplies = @{
+		@"+reply" : @"msg-primary",
+		@"+draft/reply" : @"msg-legacy"
+	};
+	XCTAssertEqualObjects(IRCv3ReplyMessageIdentifierFromTags(bothReplies), @"msg-primary");
+	XCTAssertEqualObjects(IRCv3ReplyMessageIdentifierFromTags((@{ @"+draft/reply" : @"msg-legacy" })), @"msg-legacy");
+	XCTAssertNil(IRCv3ReplyMessageIdentifierFromTags((@{ @"+reply" : @"bad id" })));
+
+	NSDictionary<NSString *, NSString *> *bothReacts = @{
+		@"+draft/react" : @"\U0001F680",
+		@"+react" : @"\U0001F44D"
+	};
+	XCTAssertEqualObjects(IRCv3ReactionValueFromTags(bothReacts), @"\U0001F680");
+	XCTAssertEqualObjects(IRCv3ReactionValueFromTags((@{ @"+react" : @"\U0001F44D" })), @"\U0001F44D");
+	XCTAssertNil(IRCv3ReactionValueFromTags((@{ @"+draft/react" : @"not allowed" })));
+
+	NSDictionary<NSString *, NSString *> *replyTags = IRCv3ReplyMessageTags(@"msg-42");
+	XCTAssertEqualObjects(replyTags, (@{ @"+reply" : @"msg-42" }));
+	XCTAssertEqualObjects(IRCv3PrependMessageTagsToLine(replyTags, @"PRIVMSG #dev :hi"),
+						  @"@+reply=msg-42 PRIVMSG #dev :hi");
+	XCTAssertNil(IRCv3ReplyMessageTags(@"bad id"));
+
+	NSDictionary<NSString *, NSString *> *reactTags = IRCv3ReactionMessageTags(@"\U0001F44D", @"msg-42");
+	XCTAssertNotNil(reactTags);
+	XCTAssertEqualObjects(reactTags[@"+draft/react"], @"\U0001F44D");
+	XCTAssertEqualObjects(reactTags[@"+reply"], @"msg-42");
+	XCTAssertNil(IRCv3ReactionMessageTags(@"bad emoji", @"msg-42"));
+	XCTAssertNil(IRCv3ReactionMessageTags(@"\U0001F44D", @"bad id"));
+}
+
+- (void)testReplyDraftSanitizationAndSlashCommandParsers
+{
+	IRCv3ReplyDraft *draft = [IRCv3ReplyDraft draftWithMessageIdentifier:@"msg-100"
+														  senderNickname:@"  alice \n"
+														  messagePreview:@"Hello\n\tworld   from   IRCv3"];
+	XCTAssertNotNil(draft);
+	XCTAssertEqualObjects(draft.messageIdentifier, @"msg-100");
+	XCTAssertEqualObjects(draft.senderNickname, @"alice");
+	XCTAssertEqualObjects(draft.messagePreview, @"Hello world from IRCv3");
+
+	NSMutableString *veryLong = [NSMutableString string];
+	for (NSUInteger i = 0; i < 200; i++) {
+		[veryLong appendString:@"a"];
+	}
+	IRCv3ReplyDraft *capped = [IRCv3ReplyDraft draftWithMessageIdentifier:@"msg-101"
+														   senderNickname:nil
+														   messagePreview:veryLong];
+	XCTAssertNotNil(capped);
+	XCTAssertTrue(capped.messagePreview.length <= 140);
+	XCTAssertTrue([capped.messagePreview hasSuffix:@"\u2026"]);
+	XCTAssertNil(([IRCv3ReplyDraft draftWithMessageIdentifier:@"invalid id" senderNickname:@"alice" messagePreview:@"hi"]));
+
+	NSString *parsedId = nil;
+	NSString *parsedBody = nil;
+	XCTAssertTrue(IRCv3ParseReplySlashCommandArguments(@"msg-77   hello there world", &parsedId, &parsedBody));
+	XCTAssertEqualObjects(parsedId, @"msg-77");
+	XCTAssertEqualObjects(parsedBody, @"hello there world");
+	XCTAssertFalse(IRCv3ParseReplySlashCommandArguments(@"msg-77", &parsedId, &parsedBody));
+	XCTAssertFalse(IRCv3ParseReplySlashCommandArguments(@"bad;id hello", &parsedId, &parsedBody));
+
+	NSString *reactId = nil;
+	NSString *reactEmoji = nil;
+	XCTAssertTrue(IRCv3ParseReactSlashCommandArguments(@"msg-77 \U0001F680", &reactId, &reactEmoji));
+	XCTAssertEqualObjects(reactId, @"msg-77");
+	XCTAssertEqualObjects(reactEmoji, @"\U0001F680");
+	XCTAssertFalse(IRCv3ParseReactSlashCommandArguments(@"msg-77 \U0001F680 extra", &reactId, &reactEmoji));
+	XCTAssertFalse(IRCv3ParseReactSlashCommandArguments(@"msg-77", &reactId, &reactEmoji));
+}
+
+- (void)testReactionEventAndTrackerDeduplicationAndEviction
+{
+	IRCv3ReactionEvent *event = [IRCv3ReactionEvent eventWithTags:@{ @"+draft/react" : @"\U0001F44D", @"+reply" : @"m-1" }
+												   senderNickname:@"alice"];
+	XCTAssertNotNil(event);
+	XCTAssertEqualObjects(event.messageIdentifier, @"m-1");
+	XCTAssertEqualObjects(event.reaction, @"\U0001F44D");
+	XCTAssertEqualObjects(event.senderNickname, @"alice");
+
+	XCTAssertNil(([IRCv3ReactionEvent eventWithTags:@{ @"+draft/react" : @"\U0001F44D" } senderNickname:@"alice"]));
+	XCTAssertNil(([IRCv3ReactionEvent eventWithTags:@{ @"+reply" : @"m-1" } senderNickname:@"alice"]));
+	XCTAssertNil(([IRCv3ReactionEvent eventWithTags:@{ @"+draft/react" : @"\U0001F44D", @"+reply" : @"m-1" } senderNickname:@""]));
+
+	IRCv3ReactionTracker *tracker = [[IRCv3ReactionTracker alloc] initWithCapacityPerTarget:2];
+
+	/* First reaction accepted; duplicate from same sender (case-insensitive) ignored */
+	XCTAssertTrue([tracker recordReaction:@"\U0001F44D" forMessageIdentifier:@"m-1" sender:@"Alice" inTarget:@"#dev"]);
+	XCTAssertFalse([tracker recordReaction:@"\U0001F44D" forMessageIdentifier:@"m-1" sender:@"alice" inTarget:@"#DEV"]);
+	XCTAssertTrue([tracker recordReaction:@"\U0001F44D" forMessageIdentifier:@"m-1" sender:@"bob" inTarget:@"#dev"]);
+	XCTAssertTrue([tracker recordReaction:@"\U0001F680" forMessageIdentifier:@"m-1" sender:@"bob" inTarget:@"#dev"]);
+
+	NSArray<IRCv3ReactionSummary *> *summaries = [tracker reactionsForMessageIdentifier:@"m-1" inTarget:@"#dev"];
+	XCTAssertEqual(summaries.count, 2U);
+	XCTAssertEqualObjects(summaries[0].reaction, @"\U0001F44D");
+	XCTAssertEqual(summaries[0].count, 2U);
+	XCTAssertTrue([summaries[0] containsSenderNickname:@"ALICE"]);
+	XCTAssertFalse([summaries[0] containsSenderNickname:@"carol"]);
+
+	NSArray<NSDictionary<NSString *, id> *> *serialized =
+		[tracker serializedReactionsForMessageIdentifier:@"m-1" inTarget:@"#dev" localNickname:@"bob"];
+	XCTAssertEqual(serialized.count, 2U);
+	XCTAssertEqualObjects(serialized[0][@"count"], @(2));
+	XCTAssertEqualObjects(serialized[0][@"mine"], @(YES));
+	XCTAssertEqualObjects(serialized[1][@"emoji"], @"\U0001F680");
+
+	/* Bounded FIFO eviction at capacityPerTarget == 2 */
+	XCTAssertTrue([tracker recordReaction:@"\U0001F44D" forMessageIdentifier:@"m-2" sender:@"alice" inTarget:@"#dev"]);
+	XCTAssertTrue([tracker recordReaction:@"\U0001F44D" forMessageIdentifier:@"m-3" sender:@"alice" inTarget:@"#dev"]);
+	XCTAssertEqual([tracker reactionsForMessageIdentifier:@"m-1" inTarget:@"#dev"].count, 0U);
+	XCTAssertEqual([tracker reactionsForMessageIdentifier:@"m-2" inTarget:@"#dev"].count, 1U);
+	XCTAssertEqual([tracker reactionsForMessageIdentifier:@"m-3" inTarget:@"#dev"].count, 1U);
+
+	[tracker clearTarget:@"#dev"];
+	XCTAssertEqual([tracker trackedMessageIdentifiersInTarget:@"#dev"].count, 0U);
+}
+
 @end

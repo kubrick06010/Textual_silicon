@@ -161,6 +161,27 @@ enum {
 
 - (void)queryReadMarkerForTarget:(NSString *)target;
 - (void)markChannelAsRead:(IRCChannel *)channel;
+
+/* IRCv3 replies (+reply) & reactions (+draft/react) helpers */
+- (BOOL)supportsIRCv3RepliesAndReactionsForChannel:(nullable IRCChannel *)channel;
+
+- (nullable IRCv3ReplyDraft *)pendingReplyDraftForChannel:(IRCChannel *)channel;
+- (void)setPendingReplyDraft:(nullable IRCv3ReplyDraft *)draft forChannel:(IRCChannel *)channel;
+- (void)clearPendingReplyDraftForChannel:(IRCChannel *)channel;
+
+- (void)sendText:(NSAttributedString *)string
+	   asCommand:(IRCRemoteCommand)command
+	   toChannel:(IRCChannel *)channel
+  withEncryption:(BOOL)encryptText
+replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier;
+
+- (BOOL)sendReaction:(NSString *)reactionValue
+ toMessageIdentifier:(NSString *)messageIdentifier
+		   inChannel:(IRCChannel *)channel;
+
+- (NSArray<NSDictionary<NSString *, id> *> *)serializedReactionsForMessageIdentifier:(NSString *)messageIdentifier
+																		  inChannel:(IRCChannel *)channel;
+- (NSArray<NSString *> *)trackedReactionMessageIdentifiersInChannel:(IRCChannel *)channel;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -38,18 +38,22 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class IRCChannel, IRCClient, IRCv3ReplyDraft;
 @class TVCLogView;
 
 @interface TVCLogPolicy : NSObject
 @property (nonatomic, copy, nullable) NSString *anchorURL;
 @property (nonatomic, copy, nullable) NSString *channelName;
 @property (nonatomic, copy, nullable) NSString *nickname;
+@property (nonatomic, strong, nullable) IRCv3ReplyDraft *contextMessageDraft;
 
 - (void)displayContextMenuInWebView:(TVCLogView *)webView;
 
 - (void)channelNameDoubleClicked;
 - (void)nicknameDoubleClicked;
 - (void)topicBarDoubleClicked;
+
+- (void)promptCustomReactionForClient:(IRCClient *)client channel:(IRCChannel *)channel messageIdentifier:(NSString *)messageIdentifier;
 
 - (void)webView2:(WKWebView *)webView logView:(TVCLogView *)logView didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential *credential))completionHandler;
 - (void)webView2:(WKWebView *)webView logView:(TVCLogView *)logView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler;

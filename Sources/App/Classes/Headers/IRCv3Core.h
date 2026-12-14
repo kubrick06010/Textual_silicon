@@ -290,8 +290,86 @@ FOUNDATION_EXPORT NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable
 - (BOOL)isMessageTimestampRead:(NSTimeInterval)messageTimestamp forTarget:(NSString *)targetName;
 - (BOOL)shouldClearLocalUnreadForTarget:(NSString *)targetName latestLocalMessageTimestamp:(NSTimeInterval)latestLocalTimestamp;
 
-/* Returns "timestamp=<ISO>" only when date strictly advances past both server and last-sent markers. */
+	/* Returns "timestamp=<ISO>" only when date strictly advances past both server and last-sent markers. */
 - (nullable NSString *)markReadTimestampParameterIfAdvancingForTarget:(NSString *)targetName date:(nullable NSDate *)date;
+@end
+
+#pragma mark - IRCv3 Replies (+reply) & Reactions (+draft/react)
+
+FOUNDATION_EXPORT BOOL IRCv3IsValidMessageIdentifier(NSString * _Nullable messageIdentifier);
+FOUNDATION_EXPORT BOOL IRCv3IsValidReactionValue(NSString * _Nullable reactionValue);
+
+/* Extracts a validated reply target msgid from @+reply (preferred) or @+draft/reply. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3ReplyMessageIdentifierFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags);
+
+/* Extracts a validated reaction emoji/token from @+draft/react (preferred) or @+react. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3ReactionValueFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags);
+
+/* Builds outgoing client-only tag dictionaries for PRIVMSG/NOTICE replies and TAGMSG reactions. */
+FOUNDATION_EXPORT NSDictionary<NSString *, NSString *> * _Nullable IRCv3ReplyMessageTags(NSString * _Nullable replyToMessageIdentifier);
+FOUNDATION_EXPORT NSDictionary<NSString *, NSString *> * _Nullable IRCv3ReactionMessageTags(NSString * _Nullable reactionValue,
+																							NSString * _Nullable replyToMessageIdentifier);
+
+/* Optional slash-command parsers for power users / scripting (/reply <msgid> <text>, /react <msgid> <emoji>). */
+FOUNDATION_EXPORT BOOL IRCv3ParseReplySlashCommandArguments(NSString * _Nullable arguments,
+															NSString * _Nullable * _Nullable outMessageIdentifier,
+															NSString * _Nullable * _Nullable outMessageText);
+FOUNDATION_EXPORT BOOL IRCv3ParseReactSlashCommandArguments(NSString * _Nullable arguments,
+															NSString * _Nullable * _Nullable outMessageIdentifier,
+															NSString * _Nullable * _Nullable outReactionValue);
+
+@interface IRCv3ReplyDraft : NSObject
+@property (readonly, copy) NSString *messageIdentifier;
+@property (readonly, copy, nullable) NSString *senderNickname;
+@property (readonly, copy, nullable) NSString *messagePreview;
+
++ (nullable instancetype)draftWithMessageIdentifier:(NSString *)messageIdentifier
+									 senderNickname:(nullable NSString *)senderNickname
+									 messagePreview:(nullable NSString *)messagePreview;
+@end
+
+@interface IRCv3ReactionEvent : NSObject
+@property (readonly, copy) NSString *messageIdentifier;
+@property (readonly, copy) NSString *reaction;
+@property (readonly, copy) NSString *senderNickname;
+
++ (nullable instancetype)eventWithTags:(nullable NSDictionary<NSString *, NSString *> *)tags
+						senderNickname:(nullable NSString *)senderNickname;
+@end
+
+@interface IRCv3ReactionSummary : NSObject
+@property (readonly, copy) NSString *reaction;
+@property (readonly, copy) NSArray<NSString *> *senders;
+@property (readonly) NSUInteger count;
+
+- (BOOL)containsSenderNickname:(nullable NSString *)nickname;
+- (NSDictionary<NSString *, id> *)dictionaryRepresentationWithLocalNickname:(nullable NSString *)localNickname;
+@end
+
+FOUNDATION_EXPORT NSUInteger const IRCv3ReactionTrackerDefaultCapacityPerTarget;
+
+@interface IRCv3ReactionTracker : NSObject
+@property (readonly) NSUInteger capacityPerTarget;
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacityPerTarget NS_DESIGNATED_INITIALIZER;
+
+/* Returns YES when the reaction state changed (new sender+reaction pair). */
+- (BOOL)recordReaction:(NSString *)reaction
+  forMessageIdentifier:(NSString *)messageIdentifier
+				sender:(NSString *)senderNickname
+			  inTarget:(NSString *)targetName;
+
+- (NSArray<IRCv3ReactionSummary *> *)reactionsForMessageIdentifier:(NSString *)messageIdentifier
+														  inTarget:(NSString *)targetName;
+
+- (NSArray<NSDictionary<NSString *, id> *> *)serializedReactionsForMessageIdentifier:(NSString *)messageIdentifier
+																			inTarget:(NSString *)targetName
+																	   localNickname:(nullable NSString *)localNickname;
+
+- (NSArray<NSString *> *)trackedMessageIdentifiersInTarget:(NSString *)targetName;
+
+- (void)clearTarget:(NSString *)targetName;
+- (void)resetAll;
 @end
 
 NS_ASSUME_NONNULL_END

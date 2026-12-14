@@ -1890,6 +1890,10 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 		templateAttributes[@"messageIdentifier"] = logLine.messageIdentifier;
 	}
 
+	if (logLine.replyToMessageIdentifier.length > 0) {
+		templateAttributes[@"replyToMessageIdentifier"] = logLine.replyToMessageIdentifier;
+	}
+
 	templateAttributes[@"lineRenderTime"] = @([NSDate timeIntervalSince1970]);
 
 	// ---- //
@@ -2126,9 +2130,61 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	[self reloadHistory];
 
+	[self syncIRCv3InteractionState];
+
 	[RZNotificationCenter() postNotificationName:TVCLogControllerViewFinishedLoadingNotification object:self];
 
 	[self.printingQueue updateReadinessState:self];
+}
+
+- (void)syncIRCv3InteractionState
+{
+	if (self.terminating || self.backingView == nil) {
+		return;
+	}
+
+	IRCClient *client = self.associatedClient;
+	IRCChannel *channel = self.associatedChannel;
+
+	BOOL enabled = (client != nil && channel != nil && [client supportsIRCv3RepliesAndReactionsForChannel:channel]);
+
+	[self evaluateFunction:@"SiliconIRCv3.setEnabled" withArguments:@[@(enabled)]];
+
+	if (enabled) {
+		NSArray<NSString *> *trackedIds = [client trackedReactionMessageIdentifiersInChannel:channel];
+
+		for (NSString *messageIdentifier in trackedIds) {
+			NSArray<NSDictionary<NSString *, id> *> *reactions =
+				[client serializedReactionsForMessageIdentifier:messageIdentifier inChannel:channel];
+
+			if (reactions.count > 0) {
+				[self evaluateFunction:@"SiliconIRCv3.updateReactions" withArguments:@[messageIdentifier, reactions]];
+			}
+		}
+	}
+}
+
+- (void)updateReactions:(NSArray<NSDictionary<NSString *, id> *> *)reactions forMessageIdentifier:(NSString *)messageIdentifier
+{
+	NSParameterAssert(reactions != nil);
+	NSParameterAssert(messageIdentifier != nil);
+
+	if (self.terminating || self.backingView == nil || messageIdentifier.length == 0) {
+		return;
+	}
+
+	[self evaluateFunction:@"SiliconIRCv3.updateReactions" withArguments:@[messageIdentifier, reactions]];
+}
+
+- (void)jumpToMessageIdentifier:(NSString *)messageIdentifier
+{
+	NSParameterAssert(messageIdentifier != nil);
+
+	if (self.terminating || self.backingView == nil || messageIdentifier.length == 0) {
+		return;
+	}
+
+	[self evaluateFunction:@"SiliconIRCv3.jumpToMessage" withArguments:@[messageIdentifier]];
 }
 
 - (void)logViewWebViewClosedUnexpectedly

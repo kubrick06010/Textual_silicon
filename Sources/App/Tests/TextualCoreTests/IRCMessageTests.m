@@ -85,4 +85,22 @@
 	XCTAssertEqualObjects([message paramAt:0], @"");
 }
 
+- (void)testParsesIRCv3ReplyAndReactionClientTags
+{
+	IRCMessage *reply = [[IRCMessage alloc] initWithLine:@"@msgid=m-200;+reply=m-100 :alice!u@h PRIVMSG #textual :Agreed!"];
+	XCTAssertNotNil(reply);
+	XCTAssertEqualObjects(reply.messageIdentifier, @"m-200");
+	XCTAssertEqualObjects(reply.replyToMessageIdentifier, @"m-100");
+	XCTAssertNil(reply.reactionValue);
+
+	IRCMessage *draftReply = [[IRCMessage alloc] initWithLine:@"@+draft/reply=m-99 :bob!u@h PRIVMSG #textual :Legacy draft tag"];
+	XCTAssertEqualObjects(draftReply.replyToMessageIdentifier, @"m-99");
+
+	IRCMessage *reaction = [[IRCMessage alloc] initWithLine:@"@+draft/react=\U0001F680;+reply=m-100 :alice!u@h TAGMSG #textual"];
+	XCTAssertNotNil(reaction);
+	XCTAssertEqualObjects(reaction.command, @"TAGMSG");
+	XCTAssertEqualObjects(reaction.replyToMessageIdentifier, @"m-100");
+	XCTAssertEqualObjects(reaction.reactionValue, @"\U0001F680");
+}
+
 @end

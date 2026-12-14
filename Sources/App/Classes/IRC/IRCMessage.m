@@ -155,6 +155,16 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	return (value.length > 0) ? value : nil;
 }
 
+- (nullable NSString *)replyToMessageIdentifier
+{
+	return IRCv3ReplyMessageIdentifierFromTags(self.messageTags);
+}
+
+- (nullable NSString *)reactionValue
+{
+	return IRCv3ReactionValueFromTags(self.messageTags);
+}
+
 - (nullable NSString *)senderAccountName
 {
 	return IRCv3NormalizeAccountName(self.messageTags[@"account"]);

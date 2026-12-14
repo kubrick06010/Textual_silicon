@@ -39,6 +39,8 @@
 #import "TXMasterController.h"
 #import "TXMenuControllerPrivate.h"
 #import "IRCChannel.h"
+#import "IRCClientPrivate.h"
+#import "IRCv3Core.h"
 #import "TDCAlert.h"
 #import "TLOLocalization.h"
 #import "TLOpenLink.h"
@@ -47,6 +49,7 @@
 #import "TVCLogController.h"
 #import "TVCLogViewPrivate.h"
 #import "TVCLogPolicyPrivate.h"
+#import "TVCMainWindow.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -60,6 +63,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<NSMenuItem *> *)constructContextMenuItemsForWebView:(TVCLogView *)webView defaultMenuItems:(NSArray<NSMenuItem *> *)defaultMenuItems
 {
 	TVCLogController *viewController = webView.viewController;
+
+	IRCv3ReplyDraft *contextMessageDraft = self.contextMessageDraft;
+	self.contextMessageDraft = nil;
 
 	NSMutableArray<NSMenuItem *> *menuItems = [NSMutableArray array];
 
@@ -118,6 +124,74 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 	else
 	{
+		IRCClient *associatedClient = viewController.associatedClient;
+		IRCChannel *associatedChannel = viewController.associatedChannel;
+
+		if (contextMessageDraft != nil &&
+			associatedClient != nil &&
+			associatedChannel != nil &&
+			[associatedClient supportsIRCv3RepliesAndReactionsForChannel:associatedChannel])
+		{
+			NSString *replyTitle = (contextMessageDraft.senderNickname.length > 0)
+				? [NSString stringWithFormat:@"Reply to %@", contextMessageDraft.senderNickname]
+				: @"Reply to Message";
+
+			NSMenuItem *replyItem =
+			[NSMenuItem menuItemWithTitle:replyTitle
+								   target:self
+								   action:@selector(replyToContextMessage:)];
+
+			replyItem.representedObject = @{
+				@"client" : associatedClient,
+				@"channel" : associatedChannel,
+				@"draft" : contextMessageDraft
+			};
+
+			[menuItems addObject:replyItem];
+
+			NSMenu *reactSubmenu = [[NSMenu alloc] initWithTitle:TXLocalizationNotNeeded(@"React")];
+			NSArray<NSString *> *quickReactions = @[@"\U0001F44D", @"\u2764\uFE0F", @"\U0001F602", @"\U0001F440", @"\U0001F389", @"\U0001F680"];
+
+			for (NSString *emoji in quickReactions) {
+				NSMenuItem *emojiItem =
+				[NSMenuItem menuItemWithTitle:emoji
+									   target:self
+									   action:@selector(reactToContextMessage:)];
+
+				emojiItem.representedObject = @{
+					@"client" : associatedClient,
+					@"channel" : associatedChannel,
+					@"draft" : contextMessageDraft,
+					@"emoji" : emoji
+				};
+
+				[reactSubmenu addItem:emojiItem];
+			}
+
+			[reactSubmenu addItem:[NSMenuItem separatorItem]];
+
+			NSMenuItem *otherEmojiItem =
+			[NSMenuItem menuItemWithTitle:TXLocalizationNotNeeded(@"Other Emoji\u2026")
+								   target:self
+								   action:@selector(promptOtherReactionForContextMessage:)];
+
+			otherEmojiItem.representedObject = @{
+				@"client" : associatedClient,
+				@"channel" : associatedChannel,
+				@"draft" : contextMessageDraft
+			};
+
+			[reactSubmenu addItem:otherEmojiItem];
+
+			NSMenuItem *reactItem = [[NSMenuItem alloc] initWithTitle:TXLocalizationNotNeeded(@"React")
+															   action:nil
+														keyEquivalent:@""];
+			reactItem.submenu = reactSubmenu;
+
+			[menuItems addObject:reactItem];
+			[menuItems addObject:[NSMenuItem separatorItem]];
+		}
+
 		NSMenu *menu = menuController().channelViewGeneralMenu;
 
 		NSMenuItem *inspectElementItem = nil;
@@ -276,6 +350,116 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)topicBarDoubleClicked
 {
 	[menuController() showChannelModifyTopicSheet:nil];
+}
+
+- (void)replyToContextMessage:(NSMenuItem *)sender
+{
+	NSDictionary<NSString *, id> *payload = sender.representedObject;
+
+	if ([payload isKindOfClass:[NSDictionary class]] == NO) {
+		return;
+	}
+
+	IRCClient *client = payload[@"client"];
+	IRCChannel *channel = payload[@"channel"];
+	IRCv3ReplyDraft *draft = payload[@"draft"];
+
+	if ([client isKindOfClass:[IRCClient class]] == NO ||
+		[channel isKindOfClass:[IRCChannel class]] == NO ||
+		[draft isKindOfClass:[IRCv3ReplyDraft class]] == NO)
+	{
+		return;
+	}
+
+	[client setPendingReplyDraft:draft forChannel:channel];
+}
+
+- (void)reactToContextMessage:(NSMenuItem *)sender
+{
+	NSDictionary<NSString *, id> *payload = sender.representedObject;
+
+	if ([payload isKindOfClass:[NSDictionary class]] == NO) {
+		return;
+	}
+
+	IRCClient *client = payload[@"client"];
+	IRCChannel *channel = payload[@"channel"];
+	IRCv3ReplyDraft *draft = payload[@"draft"];
+	NSString *emoji = payload[@"emoji"];
+
+	if ([client isKindOfClass:[IRCClient class]] == NO ||
+		[channel isKindOfClass:[IRCChannel class]] == NO ||
+		[draft isKindOfClass:[IRCv3ReplyDraft class]] == NO ||
+		[emoji isKindOfClass:[NSString class]] == NO)
+	{
+		return;
+	}
+
+	[client sendReaction:emoji toMessageIdentifier:draft.messageIdentifier inChannel:channel];
+}
+
+- (void)promptOtherReactionForContextMessage:(NSMenuItem *)sender
+{
+	NSDictionary<NSString *, id> *payload = sender.representedObject;
+
+	if ([payload isKindOfClass:[NSDictionary class]] == NO) {
+		return;
+	}
+
+	IRCClient *client = payload[@"client"];
+	IRCChannel *channel = payload[@"channel"];
+	IRCv3ReplyDraft *draft = payload[@"draft"];
+
+	if ([client isKindOfClass:[IRCClient class]] == NO ||
+		[channel isKindOfClass:[IRCChannel class]] == NO ||
+		[draft isKindOfClass:[IRCv3ReplyDraft class]] == NO)
+	{
+		return;
+	}
+
+	[self promptCustomReactionForClient:client channel:channel messageIdentifier:draft.messageIdentifier];
+}
+
+- (void)promptCustomReactionForClient:(IRCClient *)client channel:(IRCChannel *)channel messageIdentifier:(NSString *)messageIdentifier
+{
+	NSParameterAssert(client != nil);
+	NSParameterAssert(channel != nil);
+	NSParameterAssert(messageIdentifier != nil);
+
+	if ([client supportsIRCv3RepliesAndReactionsForChannel:channel] == NO) {
+		return;
+	}
+
+	NSAlert *alert = [NSAlert new];
+	alert.messageText = TXLocalizationNotNeeded(@"Add Reaction");
+	alert.informativeText = TXLocalizationNotNeeded(@"Enter an emoji to react to this message (press Control-Command-Space for the macOS emoji picker).");
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"React")];
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Cancel")];
+
+	NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(0.0, 0.0, 220.0, 24.0)];
+	input.placeholderString = @"\U0001F44D";
+	alert.accessoryView = input;
+	alert.window.initialFirstResponder = input;
+
+	NSWindow *hostWindow = mainWindow();
+
+	void (^handleResponse)(NSModalResponse) = ^(NSModalResponse response) {
+		if (response != NSAlertFirstButtonReturn) {
+			return;
+		}
+
+		NSString *emoji = [input.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+		if (IRCv3IsValidReactionValue(emoji)) {
+			[client sendReaction:emoji toMessageIdentifier:messageIdentifier inChannel:channel];
+		}
+	};
+
+	if (hostWindow != nil) {
+		[alert beginSheetModalForWindow:hostWindow completionHandler:handleResponse];
+	} else {
+		handleResponse([alert runModal]);
+	}
 }
 
 - (void)openWebpage:(NSURL *)webpageURL

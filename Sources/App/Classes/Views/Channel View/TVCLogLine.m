@@ -127,6 +127,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	self->_command = [aDecoder decodeStringForKey:@"command"];
 	self->_messageBody = [aDecoder decodeStringForKey:@"messageBody"];
 	self->_messageIdentifier = [aDecoder decodeStringForKey:@"messageIdentifier"];
+	self->_replyToMessageIdentifier = [aDecoder decodeStringForKey:@"replyToMessageIdentifier"];
 	self->_nickname = [aDecoder decodeStringForKey:@"nickname"];
 
 	self->_lineType = [aDecoder decodeIntegerForKey:@"lineType"];
@@ -188,6 +189,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	[aCoder maybeEncodeObject:self.highlightKeywords forKey:@"highlightKeywords"];
 	[aCoder maybeEncodeObject:self.rendererAttributes forKey:@"rendererAttributes"];
 	[aCoder maybeEncodeObject:self.messageIdentifier forKey:@"messageIdentifier"];
+	[aCoder maybeEncodeObject:self.replyToMessageIdentifier forKey:@"replyToMessageIdentifier"];
 	[aCoder maybeEncodeObject:self.nickname forKey:@"nickname"];
 
 	[aCoder encodeBool:self.isEncrypted forKey:@"isEncrypted"];
@@ -423,6 +425,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	object->_command = self->_command;
 	object->_messageBody = self->_messageBody;
 	object->_messageIdentifier = self->_messageIdentifier;
+	object->_replyToMessageIdentifier = self->_replyToMessageIdentifier;
 	object->_nickname = self->_nickname;
 	object->_nicknameColorStyle = self->_nicknameColorStyle;
 
@@ -455,6 +458,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 @dynamic memberType;
 @dynamic messageBody;
 @dynamic messageIdentifier;
+@dynamic replyToMessageIdentifier;
 @dynamic nickname;
 @dynamic receivedAt;
 
@@ -534,6 +538,13 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 {
 	if (self->_messageIdentifier != messageIdentifier) {
 		self->_messageIdentifier = [messageIdentifier copy];
+	}
+}
+
+- (void)setReplyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
+{
+	if (self->_replyToMessageIdentifier != replyToMessageIdentifier) {
+		self->_replyToMessageIdentifier = [replyToMessageIdentifier copy];
 	}
 }
 
