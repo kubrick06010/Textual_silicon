@@ -1,0 +1,194 @@
+/* *********************************************************************
+ *                  _____         _               _
+ *                 |_   _|____  _| |_ _   _  __ _| |
+ *                   | |/ _ \ \/ / __| | | |/ _` | |
+ *                   | |  __/>  <| |_| |_| | (_| | |
+ *                   |_|\___/_/\_\\__|\__,_|\__,_|_|
+ *
+ * Copyright (c) 2026 Textual Silicon contributors.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ *  * Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *  * Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *  * Neither the name of Textual Silicon nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ *
+ *********************************************************************** */
+
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+#pragma mark - IRCv3 Message Tags
+
+/* Spec-compliant single-pass IRCv3 message-tags escaping/unescaping.
+ * Ref: https://ircv3.net/specs/extensions/message-tags.html */
+FOUNDATION_EXPORT NSString *IRCv3EncodeMessageTagValue(NSString *value);
+FOUNDATION_EXPORT NSString *IRCv3DecodeMessageTagValue(NSString *value);
+FOUNDATION_EXPORT BOOL IRCv3IsValidMessageTagKey(NSString *key);
+FOUNDATION_EXPORT NSString * _Nullable IRCv3FormatMessageTags(NSDictionary<NSString *, NSString *> *tags);
+FOUNDATION_EXPORT NSString * _Nullable IRCv3PrependMessageTagsToLine(NSDictionary<NSString *, NSString *> * _Nullable tags, NSString *line);
+
+#pragma mark - IRCv3 CAP 302 Negotiation
+
+typedef NS_ENUM(NSUInteger, IRCv3CapSubcommand) {
+	IRCv3CapSubcommandUnknown = 0,
+	IRCv3CapSubcommandLS,
+	IRCv3CapSubcommandLIST,
+	IRCv3CapSubcommandACK,
+	IRCv3CapSubcommandNAK,
+	IRCv3CapSubcommandNEW,
+	IRCv3CapSubcommandDEL,
+};
+
+@interface IRCv3CapabilityToken : NSObject
+@property (readonly, copy) NSString *rawToken;
+@property (readonly, copy) NSString *name;
+@property (readonly, copy, nullable) NSString *value;
+@property (readonly, copy, nullable) NSArray<NSString *> *commaSeparatedOptions;
+@property (readonly) BOOL isDisable;
+@property (readonly) BOOL requiresAck;
+@property (readonly) BOOL isSticky;
+
++ (nullable instancetype)tokenFromRawString:(NSString *)rawToken;
+@end
+
+@interface IRCv3CapEvent : NSObject
+@property (readonly) IRCv3CapSubcommand subcommand;
+@property (readonly, copy) NSString *target;
+@property (readonly) BOOL isMultilineContinuation;
+@property (readonly, copy) NSArray<IRCv3CapabilityToken *> *tokens;
+
++ (nullable instancetype)eventWithParameters:(NSArray<NSString *> *)parameters;
+@end
+
+@interface IRCv3CapabilityNegotiator : NSObject
+@property (readonly) BOOL isPaused;
+@property (readonly) BOOL isAwaitingLSFinalLine;
+@property (readonly) BOOL isRegistrationCompleted;
+@property (readonly) NSUInteger pendingRequestCount;
+@property (readonly, copy) NSSet<NSString *> *advertisedCapabilities;
+@property (readonly, copy) NSDictionary<NSString *, NSString *> *advertisedCapabilityValues;
+
+- (void)reset;
+
+- (void)recordAdvertisedToken:(IRCv3CapabilityToken *)token;
+- (void)removeAdvertisedCapabilityNamed:(NSString *)capabilityName;
+- (BOOL)isCapabilityAdvertised:(NSString *)capabilityName;
+- (nullable NSString *)valueForAdvertisedCapability:(NSString *)capabilityName;
+
+- (void)beginLSResponseMultiline:(BOOL)isMultilineContinuation;
+- (void)enqueueRequestForCapabilityNamed:(NSString *)capabilityName;
+- (nullable NSString *)dequeueNextCapabilityToRequest;
+- (BOOL)shouldSendCapEnd;
+
+- (void)markRegistrationCompleted;
+- (void)pause;
+- (void)resume;
+@end
+
+#pragma mark - IRCv3 Standard Replies (FAIL / WARN / NOTE)
+
+typedef NS_ENUM(NSUInteger, IRCv3StandardReplyType) {
+	IRCv3StandardReplyTypeFail = 0,
+	IRCv3StandardReplyTypeWarn,
+	IRCv3StandardReplyTypeNote,
+};
+
+@interface IRCv3StandardReply : NSObject
+@property (readonly) IRCv3StandardReplyType type;
+@property (readonly, copy) NSString *typeString;
+@property (readonly, copy) NSString *command;
+@property (readonly, copy) NSString *code;
+@property (readonly, copy) NSArray<NSString *> *context;
+@property (readonly, copy) NSString *descriptionText;
+
++ (nullable instancetype)replyWithCommand:(NSString *)replyTypeCommand
+							   parameters:(NSArray<NSString *> *)parameters;
+
+- (NSString *)formattedDisplayString;
+@end
+
+#pragma mark - IRCv3 Labeled Response
+
+typedef NS_ENUM(NSUInteger, IRCv3LabeledResponseKind) {
+	IRCv3LabeledResponseKindSingleMessage = 0,
+	IRCv3LabeledResponseKindBatch,
+	IRCv3LabeledResponseKindAck,
+	IRCv3LabeledResponseKindTimedOut,
+	IRCv3LabeledResponseKindCancelled,
+};
+
+@interface IRCv3LabeledResponse : NSObject
+@property (readonly, copy) NSString *label;
+@property (readonly, copy) NSString *command;
+@property (readonly) IRCv3LabeledResponseKind kind;
+@property (readonly, copy) NSArray *messages;
+@end
+
+/* Return YES to consume the response and suppress default client handling;
+ * return NO to allow default handling to proceed as usual. */
+typedef BOOL (^IRCv3LabeledResponseHandler)(IRCv3LabeledResponse *response);
+
+FOUNDATION_EXPORT NSTimeInterval const IRCv3LabeledResponseDefaultTimeoutInterval;
+
+@interface IRCv3LabeledResponseTracker : NSObject
+@property (readonly) NSUInteger pendingRequestCount;
+
+- (NSString *)registerRequestForCommand:(NSString *)command
+								timeout:(NSTimeInterval)timeout
+								 atTime:(NSTimeInterval)timestamp
+							 completion:(nullable IRCv3LabeledResponseHandler)completion;
+
+- (BOOL)hasPendingRequestForLabel:(nullable NSString *)label;
+- (void)discardPendingRequestForLabel:(NSString *)label;
+
+/* Returns YES when a registered completion handler consumed the response. */
+- (BOOL)completeLabel:(NSString *)label withSingleMessage:(id)message;
+- (BOOL)completeLabel:(NSString *)label withBatchMessages:(NSArray *)messages;
+
+/* Returns YES when a pending request matched the label. */
+- (BOOL)completeLabelWithAck:(NSString *)label;
+
+- (NSUInteger)expirePendingRequestsAtTime:(NSTimeInterval)timestamp;
+- (void)cancelAllPendingRequests;
+@end
+
+#pragma mark - IRCv3 Message ID Deduplication
+
+FOUNDATION_EXPORT NSUInteger const IRCv3MessageDeduplicatorDefaultCapacityPerTarget;
+
+@interface IRCv3MessageDeduplicator : NSObject
+@property (readonly) NSUInteger capacityPerTarget;
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacityPerTarget NS_DESIGNATED_INITIALIZER;
+
+/* Returns YES if the message should be accepted (new msgid, or nil/empty msgid).
+ * Returns NO if the msgid has already been recorded for this target. */
+- (BOOL)recordMessageIdentifier:(nullable NSString *)messageIdentifier forTarget:(NSString *)targetName;
+- (BOOL)hasRecordedMessageIdentifier:(nullable NSString *)messageIdentifier forTarget:(NSString *)targetName;
+
+- (void)clearTarget:(NSString *)targetName;
+- (void)resetAll;
+@end
+
+NS_ASSUME_NONNULL_END

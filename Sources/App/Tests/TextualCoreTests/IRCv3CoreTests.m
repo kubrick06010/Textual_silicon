@@ -1,0 +1,379 @@
+@import XCTest;
+
+#import "IRCv3Core.h"
+#import "IRCMessage.h"
+#import "IRCMessageBatchPrivate.h"
+#import "IRCSendingMessage.h"
+
+@interface IRCv3CoreTests : XCTestCase
+@end
+
+@implementation IRCv3CoreTests
+
+#pragma mark - Message Tags Escaping & Formatting
+
+- (void)testMessageTagEscapingAndSinglePassUnescapingSpecVectors
+{
+	/* Standard escapes */
+	XCTAssertEqualObjects(IRCv3EncodeMessageTagValue(@"hello world;a\\b\r\n"), @"hello\\sworld\\:a\\\\b\\r\\n");
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(@"hello\\sworld\\:a\\\\b\\r\\n"), @"hello world;a\\b\r\n");
+
+	/* Regression: double-unescaping \\s must decode to literal \s, NOT a space */
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(@"\\\\s"), @"\\s");
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(@"\\\\\\\\"), @"\\\\");
+
+	/* Regression: trailing escaped backslash \\ must preserve a single backslash */
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(@"trail\\\\"), @"trail\\");
+
+	/* Spec: lone trailing backslash MUST be dropped */
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(@"trail\\"), @"trail");
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(@"\\"), @"");
+
+	/* Spec: unknown escape sequence drops the backslash */
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(@"\\x\\y\\1"), @"xy1");
+
+	/* Unicode / surrogate pairs round-trip cleanly (for +react emojis) */
+	NSString *emojiValue = @"👍 café; test";
+	XCTAssertEqualObjects(IRCv3DecodeMessageTagValue(IRCv3EncodeMessageTagValue(emojiValue)), emojiValue);
+}
+
+- (void)testMessageTagKeyValidationAndSerialization
+{
+	XCTAssertTrue(IRCv3IsValidMessageTagKey(@"msgid"));
+	XCTAssertTrue(IRCv3IsValidMessageTagKey(@"label"));
+	XCTAssertTrue(IRCv3IsValidMessageTagKey(@"+typing"));
+	XCTAssertTrue(IRCv3IsValidMessageTagKey(@"+draft/react"));
+	XCTAssertTrue(IRCv3IsValidMessageTagKey(@"example.com/custom-tag"));
+
+	XCTAssertFalse(IRCv3IsValidMessageTagKey(@""));
+	XCTAssertFalse(IRCv3IsValidMessageTagKey(@"+"));
+	XCTAssertFalse(IRCv3IsValidMessageTagKey(@"/key"));
+	XCTAssertFalse(IRCv3IsValidMessageTagKey(@"vendor/"));
+	XCTAssertFalse(IRCv3IsValidMessageTagKey(@"bad key"));
+	XCTAssertFalse(IRCv3IsValidMessageTagKey(@"bad;key"));
+	XCTAssertFalse(IRCv3IsValidMessageTagKey(@"bad=key"));
+
+	NSString *formatted = IRCv3FormatMessageTags(@{
+		@"label": @"ts1",
+		@"+reply": @"abc;123",
+		@"flag": @"",
+		@"bad key": @"ignored",
+	});
+	XCTAssertEqualObjects(formatted, @"@+reply=abc\\:123;flag;label=ts1");
+
+	/* Prepending merges cleanly onto lines with or without existing tags */
+	XCTAssertEqualObjects(IRCv3PrependMessageTagsToLine(@{@"label": @"ts1"}, @"CHATHISTORY LATEST #textual * 50"),
+						  @"@label=ts1 CHATHISTORY LATEST #textual * 50");
+	XCTAssertEqualObjects(IRCv3PrependMessageTagsToLine(@{@"label": @"ts2"}, @"@+typing=active TAGMSG #textual"),
+						  @"@label=ts2;+typing=active TAGMSG #textual");
+	/* Rejects CRLF injection */
+	XCTAssertNil(IRCv3PrependMessageTagsToLine(@{@"label": @"ts3"}, @"PRIVMSG #a :hi\r\nQUIT"));
+	XCTAssertNil(IRCv3PrependMessageTagsToLine(@{@"label": @"ts3"}, @""));
+
+	/* IRCSendingMessage tag overload */
+	NSString *sent = [IRCSendingMessage stringWithCommand:@"TAGMSG"
+												arguments:@[@"#textual"]
+											  messageTags:@{@"+typing": @"active"}];
+	XCTAssertEqualObjects(sent, @"@+typing=active TAGMSG #textual");
+}
+
+#pragma mark - CAP 302 Negotiation
+
+- (void)testCapabilityTokenSplitsOnFirstEqualsAndPreservesModifiers
+{
+	IRCv3CapabilityToken *sts = [IRCv3CapabilityToken tokenFromRawString:@"sts=port=6697,duration=2592000"];
+	XCTAssertNotNil(sts);
+	XCTAssertEqualObjects(sts.name, @"sts");
+	XCTAssertEqualObjects(sts.value, @"port=6697,duration=2592000");
+	XCTAssertFalse(sts.isDisable);
+
+	IRCv3CapabilityToken *sasl = [IRCv3CapabilityToken tokenFromRawString:@"sasl=PLAIN,EXTERNAL,SCRAM-SHA-256"];
+	XCTAssertNotNil(sasl);
+	XCTAssertEqualObjects(sasl.name, @"sasl");
+	XCTAssertEqualObjects(sasl.commaSeparatedOptions, (@[@"PLAIN", @"EXTERNAL", @"SCRAM-SHA-256"]));
+
+	IRCv3CapabilityToken *disabled = [IRCv3CapabilityToken tokenFromRawString:@"-away-notify"];
+	XCTAssertNotNil(disabled);
+	XCTAssertEqualObjects(disabled.name, @"away-notify");
+	XCTAssertTrue(disabled.isDisable);
+	XCTAssertNil(disabled.value);
+
+	IRCv3CapabilityToken *sticky = [IRCv3CapabilityToken tokenFromRawString:@"=multi-prefix"];
+	XCTAssertNotNil(sticky);
+	XCTAssertEqualObjects(sticky.name, @"multi-prefix");
+	XCTAssertTrue(sticky.isSticky);
+	XCTAssertNil(sticky.value);
+
+	XCTAssertNil([IRCv3CapabilityToken tokenFromRawString:@""]);
+	XCTAssertNil([IRCv3CapabilityToken tokenFromRawString:@"-"]);
+	XCTAssertNil([IRCv3CapabilityToken tokenFromRawString:@"="]);
+}
+
+- (void)testMultilineCapLSWaitsForFinalLineBeforeReqOrEnd
+{
+	IRCv3CapabilityNegotiator *negotiator = [IRCv3CapabilityNegotiator new];
+
+	/* Line 1 of multiline CAP * LS * :... */
+	IRCv3CapEvent *ls1 = [IRCv3CapEvent eventWithParameters:@[@"*", @"LS", @"*", @"multi-prefix sasl=PLAIN,EXTERNAL sts=port=6697,duration=600"]];
+	XCTAssertNotNil(ls1);
+	XCTAssertEqual(ls1.subcommand, IRCv3CapSubcommandLS);
+	XCTAssertTrue(ls1.isMultilineContinuation);
+	XCTAssertEqual(ls1.tokens.count, 3U);
+
+	[negotiator beginLSResponseMultiline:ls1.isMultilineContinuation];
+	for (IRCv3CapabilityToken *token in ls1.tokens) {
+		[negotiator recordAdvertisedToken:token];
+	}
+	[negotiator enqueueRequestForCapabilityNamed:@"multi-prefix"];
+
+	/* Must NOT dequeue REQ or send CAP END while awaiting final LS line */
+	XCTAssertTrue(negotiator.isAwaitingLSFinalLine);
+	XCTAssertNil([negotiator dequeueNextCapabilityToRequest]);
+	XCTAssertFalse([negotiator shouldSendCapEnd]);
+
+	/* Line 2 (final) of CAP * LS :... */
+	IRCv3CapEvent *ls2 = [IRCv3CapEvent eventWithParameters:@[@"*", @"LS", @"labeled-response standard-replies draft/chathistory"]];
+	XCTAssertNotNil(ls2);
+	XCTAssertEqual(ls2.subcommand, IRCv3CapSubcommandLS);
+	XCTAssertFalse(ls2.isMultilineContinuation);
+
+	[negotiator beginLSResponseMultiline:ls2.isMultilineContinuation];
+	for (IRCv3CapabilityToken *token in ls2.tokens) {
+		[negotiator recordAdvertisedToken:token];
+	}
+	[negotiator enqueueRequestForCapabilityNamed:@"labeled-response"];
+	[negotiator enqueueRequestForCapabilityNamed:@"standard-replies"];
+
+	/* Advertised values stored cleanly across multiline LS */
+	XCTAssertTrue([negotiator isCapabilityAdvertised:@"draft/chathistory"]);
+	XCTAssertNil([negotiator valueForAdvertisedCapability:@"draft/chathistory"]);
+	XCTAssertEqualObjects([negotiator valueForAdvertisedCapability:@"sts"], @"port=6697,duration=600");
+	XCTAssertEqualObjects([negotiator valueForAdvertisedCapability:@"sasl"], @"PLAIN,EXTERNAL");
+
+	/* Now REQs dequeue in order; CAP END only after queue empties */
+	XCTAssertEqualObjects([negotiator dequeueNextCapabilityToRequest], @"multi-prefix");
+	XCTAssertFalse([negotiator shouldSendCapEnd]);
+	XCTAssertEqualObjects([negotiator dequeueNextCapabilityToRequest], @"labeled-response");
+	XCTAssertEqualObjects([negotiator dequeueNextCapabilityToRequest], @"standard-replies");
+	XCTAssertNil([negotiator dequeueNextCapabilityToRequest]);
+	XCTAssertTrue([negotiator shouldSendCapEnd]);
+
+	[negotiator markRegistrationCompleted];
+	XCTAssertFalse([negotiator shouldSendCapEnd]);
+}
+
+- (void)testPostRegistrationCapNewAndDelNeverEmitCapEnd
+{
+	IRCv3CapabilityNegotiator *negotiator = [IRCv3CapabilityNegotiator new];
+	[negotiator markRegistrationCompleted];
+
+	/* CAP NEW post-registration queues new cap and dequeues REQ, never CAP END */
+	IRCv3CapEvent *newEvent = [IRCv3CapEvent eventWithParameters:@[@"nick", @"NEW", @"away-notify draft/read-marker"]];
+	XCTAssertEqual(newEvent.subcommand, IRCv3CapSubcommandNEW);
+
+	for (IRCv3CapabilityToken *token in newEvent.tokens) {
+		[negotiator recordAdvertisedToken:token];
+	}
+	[negotiator enqueueRequestForCapabilityNamed:@"away-notify"];
+
+	XCTAssertEqualObjects([negotiator dequeueNextCapabilityToRequest], @"away-notify");
+	XCTAssertNil([negotiator dequeueNextCapabilityToRequest]);
+	XCTAssertFalse([negotiator shouldSendCapEnd]);
+
+	/* CAP DEL removes advertised cap and never emits CAP END */
+	IRCv3CapEvent *delEvent = [IRCv3CapEvent eventWithParameters:@[@"nick", @"DEL", @"away-notify"]];
+	XCTAssertEqual(delEvent.subcommand, IRCv3CapSubcommandDEL);
+
+	for (IRCv3CapabilityToken *token in delEvent.tokens) {
+		[negotiator removeAdvertisedCapabilityNamed:token.name];
+	}
+	XCTAssertFalse([negotiator isCapabilityAdvertised:@"away-notify"]);
+	XCTAssertFalse([negotiator shouldSendCapEnd]);
+}
+
+- (void)testPauseAndResumeProtectSASLNegotiation
+{
+	IRCv3CapabilityNegotiator *negotiator = [IRCv3CapabilityNegotiator new];
+	[negotiator beginLSResponseMultiline:NO];
+	[negotiator enqueueRequestForCapabilityNamed:@"sasl"];
+	[negotiator enqueueRequestForCapabilityNamed:@"server-time"];
+
+	XCTAssertEqualObjects([negotiator dequeueNextCapabilityToRequest], @"sasl");
+	[negotiator pause];
+
+	XCTAssertNil([negotiator dequeueNextCapabilityToRequest]);
+	XCTAssertFalse([negotiator shouldSendCapEnd]);
+
+	[negotiator resume];
+	XCTAssertEqualObjects([negotiator dequeueNextCapabilityToRequest], @"server-time");
+	XCTAssertTrue([negotiator shouldSendCapEnd]);
+}
+
+#pragma mark - Standard Replies
+
+- (void)testParsesAndFormatsStandardReplies
+{
+	IRCv3StandardReply *failWithContext = [IRCv3StandardReply replyWithCommand:@"FAIL"
+																	parameters:@[@"CHATHISTORY", @"INVALID_PARAMS", @"#textual", @"Invalid timestamp format"]];
+	XCTAssertNotNil(failWithContext);
+	XCTAssertEqual(failWithContext.type, IRCv3StandardReplyTypeFail);
+	XCTAssertEqualObjects(failWithContext.command, @"CHATHISTORY");
+	XCTAssertEqualObjects(failWithContext.code, @"INVALID_PARAMS");
+	XCTAssertEqualObjects(failWithContext.context, (@[@"#textual"]));
+	XCTAssertEqualObjects(failWithContext.descriptionText, @"Invalid timestamp format");
+	XCTAssertEqualObjects([failWithContext formattedDisplayString],
+						  @"[FAIL CHATHISTORY/INVALID_PARAMS (#textual)] Invalid timestamp format");
+
+	IRCv3StandardReply *wildcardNote = [IRCv3StandardReply replyWithCommand:@"NOTE"
+																 parameters:@[@"*", @"MOTD_UPDATED", @"Server MOTD has been updated"]];
+	XCTAssertNotNil(wildcardNote);
+	XCTAssertEqual(wildcardNote.type, IRCv3StandardReplyTypeNote);
+	XCTAssertEqualObjects(wildcardNote.context, @[]);
+	XCTAssertEqualObjects([wildcardNote formattedDisplayString],
+						  @"[NOTE MOTD_UPDATED] Server MOTD has been updated");
+
+	IRCv3StandardReply *warnMultiContext = [IRCv3StandardReply replyWithCommand:@"WARN"
+																	 parameters:@[@"MARKREAD", @"INVALID_TIMESTAMP", @"#irc", @"2026-99-99", @"Ignored"]];
+	XCTAssertNotNil(warnMultiContext);
+	XCTAssertEqual(warnMultiContext.type, IRCv3StandardReplyTypeWarn);
+	XCTAssertEqualObjects(warnMultiContext.context, (@[@"#irc", @"2026-99-99"]));
+	XCTAssertEqualObjects([warnMultiContext formattedDisplayString],
+						  @"[WARN MARKREAD/INVALID_TIMESTAMP (#irc 2026-99-99)] Ignored");
+
+	/* Malformed replies rejected safely */
+	XCTAssertNil([IRCv3StandardReply replyWithCommand:@"FAIL" parameters:@[@"ONLY_TWO", @"PARAMS"]]);
+	XCTAssertNil([IRCv3StandardReply replyWithCommand:@"PRIVMSG" parameters:@[@"#chan", @"CODE", @"desc"]]);
+}
+
+#pragma mark - Labeled Response Tracker
+
+- (void)testLabeledResponseHandlesSingleBatchAckTimeoutAndCancel
+{
+	IRCv3LabeledResponseTracker *tracker = [IRCv3LabeledResponseTracker new];
+
+	/* 1. Single message consumed */
+	__block IRCv3LabeledResponse *singleResult = nil;
+	NSString *label1 = [tracker registerRequestForCommand:@"MARKREAD" timeout:10.0 atTime:100.0 completion:^BOOL(IRCv3LabeledResponse *response) {
+		singleResult = response;
+		return YES;
+	}];
+	XCTAssertTrue(label1.length > 0 && label1.length <= 64);
+	XCTAssertTrue([tracker hasPendingRequestForLabel:label1]);
+	XCTAssertTrue([tracker completeLabel:label1 withSingleMessage:@"msg1"]);
+	XCTAssertFalse([tracker hasPendingRequestForLabel:label1]);
+	XCTAssertEqual(singleResult.kind, IRCv3LabeledResponseKindSingleMessage);
+	XCTAssertEqualObjects(singleResult.messages, (@[@"msg1"]));
+
+	/* 2. Batch response non-consuming */
+	__block IRCv3LabeledResponse *batchResult = nil;
+	NSString *label2 = [tracker registerRequestForCommand:@"WHOIS" timeout:10.0 atTime:100.0 completion:^BOOL(IRCv3LabeledResponse *response) {
+		batchResult = response;
+		return NO;
+	}];
+	XCTAssertFalse([tracker completeLabel:label2 withBatchMessages:@[@"311", @"318"]]);
+	XCTAssertEqual(batchResult.kind, IRCv3LabeledResponseKindBatch);
+	XCTAssertEqualObjects(batchResult.messages, (@[@"311", @"318"]));
+
+	/* 3. ACK response (empty response) */
+	__block IRCv3LabeledResponse *ackResult = nil;
+	NSString *label3 = [tracker registerRequestForCommand:@"PING" timeout:10.0 atTime:100.0 completion:^BOOL(IRCv3LabeledResponse *response) {
+		ackResult = response;
+		return YES;
+	}];
+	XCTAssertTrue([tracker completeLabelWithAck:label3]);
+	XCTAssertEqual(ackResult.kind, IRCv3LabeledResponseKindAck);
+	XCTAssertEqual(ackResult.messages.count, 0U);
+	XCTAssertFalse([tracker completeLabelWithAck:label3]);
+
+	/* 4. Timeout expiration */
+	__block IRCv3LabeledResponse *timedOutResult = nil;
+	NSString *label4 = [tracker registerRequestForCommand:@"CHATHISTORY" timeout:5.0 atTime:200.0 completion:^BOOL(IRCv3LabeledResponse *response) {
+		timedOutResult = response;
+		return YES;
+	}];
+	XCTAssertEqual([tracker expirePendingRequestsAtTime:204.9], 0U);
+	XCTAssertTrue([tracker hasPendingRequestForLabel:label4]);
+	XCTAssertEqual([tracker expirePendingRequestsAtTime:205.0], 1U);
+	XCTAssertEqual(timedOutResult.kind, IRCv3LabeledResponseKindTimedOut);
+
+	/* 5. Disconnect cancellation */
+	__block IRCv3LabeledResponse *cancelledResult = nil;
+	(void)[tracker registerRequestForCommand:@"CHATHISTORY" timeout:30.0 atTime:300.0 completion:^BOOL(IRCv3LabeledResponse *response) {
+		cancelledResult = response;
+		return YES;
+	}];
+	[tracker cancelAllPendingRequests];
+	XCTAssertEqual(tracker.pendingRequestCount, 0U);
+	XCTAssertEqual(cancelledResult.kind, IRCv3LabeledResponseKindCancelled);
+}
+
+#pragma mark - Message ID Deduplication
+
+- (void)testMessageDeduplicatorPerTargetIsolationAndBoundedEviction
+{
+	IRCv3MessageDeduplicator *dedup = [[IRCv3MessageDeduplicator alloc] initWithCapacityPerTarget:3];
+
+	/* Nil / empty msgids are always accepted */
+	XCTAssertTrue([dedup recordMessageIdentifier:nil forTarget:@"#textual"]);
+	XCTAssertTrue([dedup recordMessageIdentifier:@"" forTarget:@"#textual"]);
+
+	/* First occurrence accepted; duplicate rejected (target case-insensitive, msgid case-sensitive) */
+	XCTAssertTrue([dedup recordMessageIdentifier:@"Msg1" forTarget:@"#Textual"]);
+	XCTAssertFalse([dedup recordMessageIdentifier:@"Msg1" forTarget:@"#textual"]);
+	XCTAssertTrue([dedup recordMessageIdentifier:@"msg1" forTarget:@"#textual"]);
+
+	/* Same msgid on a different target is independent */
+	XCTAssertTrue([dedup recordMessageIdentifier:@"Msg1" forTarget:@"#other"]);
+
+	/* Eviction after exceeding capacity (3): currently #textual has [Msg1, msg1] */
+	XCTAssertTrue([dedup recordMessageIdentifier:@"Msg3" forTarget:@"#textual"]);
+	XCTAssertTrue([dedup recordMessageIdentifier:@"Msg4" forTarget:@"#textual"]);
+	/* Msg1 evicted, msg1/Msg3/Msg4 retained */
+	XCTAssertFalse([dedup hasRecordedMessageIdentifier:@"Msg1" forTarget:@"#textual"]);
+	XCTAssertTrue([dedup hasRecordedMessageIdentifier:@"Msg4" forTarget:@"#textual"]);
+
+	/* Clear target resets only that target */
+	[dedup clearTarget:@"#textual"];
+	XCTAssertFalse([dedup hasRecordedMessageIdentifier:@"Msg4" forTarget:@"#textual"]);
+	XCTAssertTrue([dedup hasRecordedMessageIdentifier:@"Msg1" forTarget:@"#other"]);
+}
+
+#pragma mark - Batch Container Detach & Metadata
+
+- (void)testBatchContainerDetachPreservesChildEntriesInsideParent
+{
+	IRCMessageBatchMessageContainer *container = [IRCMessageBatchMessageContainer new];
+
+	IRCMessageBatchMessage *outer = [IRCMessageBatchMessage new];
+	outer.batchToken = @"outer1";
+	outer.batchType = @"labeled-response";
+	outer.batchTags = @{@"label": @"ts7"};
+	outer.batchIsOpen = YES;
+	[container queueEntry:outer];
+
+	IRCMessageBatchMessage *inner = [IRCMessageBatchMessage new];
+	inner.batchToken = @"inner1";
+	inner.batchType = @"chathistory";
+	inner.batchParameters = @[@"#textual"];
+	inner.parentBatchMessage = outer;
+	inner.batchIsOpen = YES;
+	[outer queueEntry:inner];
+	[container queueEntry:inner];
+
+	IRCMessage *msg = [[IRCMessage alloc] initWithLine:@"@batch=inner1;msgid=m99 :alice!u@h PRIVMSG #textual :hello"];
+	XCTAssertNotNil(msg);
+	XCTAssertEqualObjects(msg.messageIdentifier, @"m99");
+	[inner queueEntry:msg];
+
+	/* Closing child detaches token from active lookup while preserving child entries in outer */
+	inner.batchIsOpen = NO;
+	[container detachEntryWithBatchToken:@"inner1"];
+
+	XCTAssertNil([container queuedEntryWithBatchToken:@"inner1"]);
+	XCTAssertEqualObjects(outer.batchLabel, @"ts7");
+	XCTAssertEqual(outer.queuedEntries.count, 1U);
+	XCTAssertEqual(inner.queuedEntries.count, 1U);
+	XCTAssertEqualObjects(inner.batchParameters, (@[@"#textual"]));
+}
+
+@end

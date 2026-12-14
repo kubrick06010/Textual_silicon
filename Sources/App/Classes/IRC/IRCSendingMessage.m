@@ -38,6 +38,7 @@
 
 #import "IRCCommandIndex.h"
 #import "IRCSendingMessage.h"
+#import "../Headers/IRCv3Core.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -45,52 +46,65 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (NSString *)stringWithCommand:(NSString *)command arguments:(nullable NSArray<NSString *> *)arguments
 {
+	return [self stringWithCommand:command arguments:arguments messageTags:nil];
+}
+
++ (NSString *)stringWithCommand:(NSString *)command arguments:(nullable NSArray<NSString *> *)arguments messageTags:(nullable NSDictionary<NSString *, NSString *> *)messageTags
+{
 	NSParameterAssert(command != nil);
 
 	NSString *commandUppercase = command.uppercaseString;
 
+	NSString *baseLine = nil;
+
 	if (arguments.count == 0) {
-		return commandUppercase;
-	}
+		baseLine = commandUppercase;
+	} else {
+		NSMutableString *builtString = [NSMutableString stringWithString:commandUppercase];
 
-	NSMutableString *builtString = [NSMutableString stringWithString:commandUppercase];
+		NSUInteger colonIndexBase = [IRCCommandIndex colonPositionForRemoteCommand:command];
 
-	NSInteger colonIndexBase = [IRCCommandIndex colonPositionForRemoteCommand:command];
+		NSUInteger colonIndexCount = 0;
 
-	NSInteger colonIndexCount = 0;
+		for (NSString *argument in arguments) {
+			if (argument.length == 0) {
+				break;
+			}
 
-	for (NSString *argument in arguments) {
-		if (argument.length == 0) {
-			break;
+			[builtString appendString:@" "];
+
+			if (colonIndexBase == NSNotFound) {
+				// Guess where the colon (:) should go.
+				//
+				// A colon is supposed to represent a section of an outgoing command
+				// that has a parameter which contains spaces. For example, PRIVMSG
+				// is in the format "PRIVMSG #channel :long message" — The message
+				// will have spaces part of it, so we inform the server.
+
+				if (colonIndexCount == (arguments.count - 1) && ([argument hasPrefix:@":"] || [argument contains:@" "])) {
+					[builtString appendString:@":"];
+				}
+			} else {
+				// We know where it goes thanks to the command index
+
+				if (colonIndexCount == colonIndexBase) {
+					[builtString appendString:@":"];
+				}
+			}
+
+			[builtString appendString:argument];
+
+			colonIndexCount += 1;
 		}
 
-		[builtString appendString:@" "];
-
-		if (colonIndexBase == NSNotFound) {
-			// Guess where the colon (:) should go.
-			//
-			// A colon is supposed to represent a section of an outgoing command
-			// that has a parameter which contains spaces. For example, PRIVMSG
-			// is in the format "PRIVMSG #channel :long message" — The message
-			// will have spaces part of it, so we inform the server.
-
-			if (colonIndexCount == (arguments.count - 1) && ([argument hasPrefix:@":"] || [argument contains:@" "])) {
-				[builtString appendString:@":"];
-			}
-		} else {
-			// We know where it goes thanks to the command index
-
-			if (colonIndexCount == colonIndexBase) {
-				[builtString appendString:@":"];
-			}
-		}
-
-		[builtString appendString:argument];
-
-		colonIndexCount += 1;
+		baseLine = [builtString copy];
 	}
 
-	return [builtString copy];
+	if (messageTags.count == 0) {
+		return baseLine;
+	}
+
+	return (IRCv3PrependMessageTagsToLine(messageTags, baseLine) ?: baseLine);
 }
 
 @end

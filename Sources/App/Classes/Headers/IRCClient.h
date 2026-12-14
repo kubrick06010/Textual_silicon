@@ -79,7 +79,9 @@ typedef NS_OPTIONS(NSUInteger, ClientIRCv3SupportedCapability) {
 	ClientIRCv3SupportedCapabilityZNCCertInfoModule		= 1 << 13, // YES if the ZNC vendor specific CAP supported
 	ClientIRCv3SupportedCapabilityZNCSelfMessage		= 1 << 14, // YES if the ZNC vendor specific CAP supported
 	ClientIRCv3SupportedCapabilityChangeHost			= 1 << 15, // YES if the CHGHOST CAP supported
-	ClientIRCv3SupportedCapabilityMessageTags			= 1 << 16  // YES if the message-tags CAP supported
+	ClientIRCv3SupportedCapabilityMessageTags			= 1 << 16, // YES if the message-tags CAP supported
+	ClientIRCv3SupportedCapabilityLabeledResponse		= 1UL << 17, // YES if the labeled-response CAP supported
+	ClientIRCv3SupportedCapabilityStandardReplies		= 1UL << 18  // YES if the standard-replies CAP supported
 };
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientConfigurationWasUpdatedNotification;
@@ -147,6 +149,8 @@ TEXTUAL_EXTERN NSNotificationName const IRCClientTypingStateDidChangeNotificatio
 @property (readonly, copy) NSString *enabledCapacitiesStringValue;
 
 - (BOOL)isCapabilitySupported:(NSString *)capabilityString;
+- (BOOL)isCapabilityAdvertised:(NSString *)capabilityString;
+- (nullable NSString *)capabilityValueForName:(NSString *)capabilityString;
 
 - (BOOL)isCapabilityEnabled:(ClientIRCv3SupportedCapability)capability;
 

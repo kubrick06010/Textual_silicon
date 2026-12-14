@@ -146,6 +146,7 @@ typedef NS_ENUM(NSUInteger, IRCLocalCommand) {
 
 /* Remote commands are server-side commands */
 typedef NS_ENUM(NSUInteger, IRCRemoteCommand) {
+	IRCRemoteCommandAck = 1058,
 	IRCRemoteCommandAdchat = 1003,
 	IRCRemoteCommandAuthenticate = 1005,
 	IRCRemoteCommandAway = 1050,
@@ -155,6 +156,7 @@ typedef NS_ENUM(NSUInteger, IRCRemoteCommand) {
 	IRCRemoteCommandChatops = 1006,
 	IRCRemoteCommandChghost = 1057,
 	IRCRemoteCommandError = 1016,
+	IRCRemoteCommandFail = 1059,
 	IRCRemoteCommandGline = 1047,
 	IRCRemoteCommandGlobops = 1017,
 	IRCRemoteCommandGzline = 1048,
@@ -170,6 +172,7 @@ typedef NS_ENUM(NSUInteger, IRCRemoteCommand) {
 	IRCRemoteCommandNachat = 1027,
 	IRCRemoteCommandNames = 1028,
 	IRCRemoteCommandNick = 1029,
+	IRCRemoteCommandNote = 1060,
 	IRCRemoteCommandNotice = 1030,
 	IRCRemoteCommandPart = 1031,
 	IRCRemoteCommandPass = 1032,
@@ -179,11 +182,13 @@ typedef NS_ENUM(NSUInteger, IRCRemoteCommand) {
 	IRCRemoteCommandPrivmsgAction = 1002,
 	IRCRemoteCommandQuit = 1036,
 	IRCRemoteCommandShun = 1045,
+	IRCRemoteCommandTagmsg = 1062,
 	IRCRemoteCommandTempshun = 1046,
 	IRCRemoteCommandTime = 1012,
 	IRCRemoteCommandTopic = 1039,
 	IRCRemoteCommandUser = 1037,
 	IRCRemoteCommandWallops = 1038,
+	IRCRemoteCommandWarn = 1061,
 	IRCRemoteCommandWatch = 1053,
 	IRCRemoteCommandWho = 1040,
 	IRCRemoteCommandWhois = 1042,

@@ -40,6 +40,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface IRCSendingMessage : NSObject
 + (NSString *)stringWithCommand:(NSString *)command arguments:(nullable NSArray<NSString *> *)arguments;
++ (NSString *)stringWithCommand:(NSString *)command arguments:(nullable NSArray<NSString *> *)arguments messageTags:(nullable NSDictionary<NSString *, NSString *> *)messageTags;
 @end
 
 NS_ASSUME_NONNULL_END

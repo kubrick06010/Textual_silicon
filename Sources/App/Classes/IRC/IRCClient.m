@@ -100,6 +100,7 @@
 #import "TLONotificationControllerPrivate.h"
 #import "../Headers/TXNotificationEventPolicy.h"
 #import "../Headers/IRCTypingTracker.h"
+#import "../Headers/IRCv3Core.h"
 #import "TLOpenLink.h"
 #import "TLOSoundPlayer.h"
 #import "TLOSpeechSynthesizerPrivate.h"
@@ -225,6 +226,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) TLOTimer *autojoinDelayedWarningTimer;
 @property (nonatomic, strong) TLOTimer *isonTimer;
 @property (nonatomic, strong) TLOTimer *isonRoundTimeoutTimer;
+@property (nonatomic, strong) TLOTimer *labeledResponseExpirationTimer;
 @property (nonatomic, strong) TLOTimer *pongTimer;
 @property (nonatomic, strong) TLOTimer *reconnectTimer;
 @property (nonatomic, strong) TLOTimer *retryTimer;
@@ -255,6 +257,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) IRCAddressBookMatchCache *addressBookMatchCache;
 @property (nonatomic, strong) IRCAddressBookUserTrackingContainer *trackedUsers;
 @property (nonatomic, strong) IRCTypingTracker *typingTracker;
+@property (nonatomic, strong) IRCv3CapabilityNegotiator *capabilityNegotiator;
+@property (nonatomic, strong) IRCv3LabeledResponseTracker *labeledResponseTracker;
+@property (nonatomic, strong) IRCv3MessageDeduplicator *messageDeduplicator;
 @property (nonatomic, strong) IRCClientRequestedCommands *requestedCommands;
 @property (nonatomic, strong) IRCIsonRoundCoordinator *isonRoundCoordinator;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCTimedCommand *> *timedCommands;
@@ -338,6 +343,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	self.requestedCommands = [IRCClientRequestedCommands new];
 	self.isonRoundCoordinator = [IRCIsonRoundCoordinator new];
+	self.capabilityNegotiator = [IRCv3CapabilityNegotiator new];
+	self.labeledResponseTracker = [IRCv3LabeledResponseTracker new];
+	self.messageDeduplicator = [IRCv3MessageDeduplicator new];
 
 	self.lastMessageServerTime = self.config.lastMessageServerTime;
 
@@ -366,6 +374,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.isonRoundTimeoutTimer =
 	[TLOTimer timerWithActionBlock:^(TLOTimer *sender) {
 		[self onISONRoundTimeout];
+	}];
+
+	__weak typeof(self) weakSelf = self;
+	self.labeledResponseExpirationTimer =
+	[TLOTimer timerWithActionBlock:^(TLOTimer *sender) {
+		[weakSelf onLabeledResponseExpirationTimer];
 	}];
 
 	self.reconnectTimer =
@@ -400,6 +414,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self.autojoinDelayedWarningTimer stop];
 	[self.isonTimer	stop];
 	[self.isonRoundTimeoutTimer stop];
+	[self.labeledResponseExpirationTimer stop];
 	[self.pongTimer	stop];
 	[self.reconnectTimer stop];
 	[self.retryTimer stop];
@@ -410,6 +425,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.autojoinDelayedWarningTimer = nil;
 	self.isonTimer = nil;
 	self.isonRoundTimeoutTimer = nil;
+	self.labeledResponseExpirationTimer = nil;
 	self.pongTimer = nil;
 	self.reconnectTimer = nil;
 	self.retryTimer = nil;
@@ -418,9 +434,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.addressBookMatchCache = nil;
 	self.batchMessages = nil;
 	self.cachedHighlights = nil;
+	self.capabilityNegotiator = nil;
 	self.channelListPrivate = nil;
 	self.channelsToAutojoin = nil;
+	self.labeledResponseTracker = nil;
 	self.logFile = nil;
+	self.messageDeduplicator = nil;
 	self.socket = nil;
 	self.supportInfo = nil;
 	self.timedCommands = nil;
@@ -1281,6 +1300,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 - (void)removeChannel:(IRCChannel *)channel
 {
 	NSParameterAssert(channel != nil);
+
+	[self.messageDeduplicator clearTarget:channel.name];
 
 	@synchronized(self.channelListPrivate) {
 		[self.channelListPrivate removeObjectIdenticalTo:channel];
@@ -2800,6 +2821,76 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self send:string arguments:argumentsOut];
 }
 
+- (nullable NSString *)sendLineWithLabel:(NSString *)line
+								 timeout:(NSTimeInterval)timeout
+							  completion:(nullable IRCv3LabeledResponseHandler)completion
+{
+	NSParameterAssert(line != nil);
+
+	if (self.isConnected == NO ||
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityLabeledResponse] == NO)
+	{
+		return nil;
+	}
+
+	NSArray<NSString *> *lineParts = [line componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+	NSString *commandToken = lineParts.firstObject;
+
+	if ([commandToken hasPrefix:@"@"] && lineParts.count > 1) {
+		commandToken = lineParts[1];
+	}
+
+	NSString *label = [self.labeledResponseTracker registerRequestForCommand:(commandToken ?: @"")
+																	 timeout:timeout
+																	  atTime:[NSDate timeIntervalSinceReferenceDate]
+																  completion:completion];
+
+	NSString *taggedLine = IRCv3PrependMessageTagsToLine(@{@"label": label}, line);
+
+	if (taggedLine == nil) {
+		[self.labeledResponseTracker discardPendingRequestForLabel:label];
+		[self _updateLabeledResponseTimerState];
+
+		return nil;
+	}
+
+	[self _updateLabeledResponseTimerState];
+	[self sendLine:taggedLine];
+
+	return label;
+}
+
+- (nullable NSString *)sendCommandWithLabel:(NSString *)command
+								  arguments:(nullable NSArray<NSString *> *)arguments
+									timeout:(NSTimeInterval)timeout
+								 completion:(nullable IRCv3LabeledResponseHandler)completion
+{
+	NSParameterAssert(command != nil);
+
+	NSString *line = [IRCSendingMessage stringWithCommand:command arguments:arguments];
+
+	return [self sendLineWithLabel:line timeout:timeout completion:completion];
+}
+
+- (void)_updateLabeledResponseTimerState
+{
+	if (self.labeledResponseTracker.pendingRequestCount > 0) {
+		if (self.labeledResponseExpirationTimer.timerIsActive == NO) {
+			[self.labeledResponseExpirationTimer start:5.0 onRepeat:YES];
+		}
+	} else {
+		if (self.labeledResponseExpirationTimer.timerIsActive) {
+			[self.labeledResponseExpirationTimer stop];
+		}
+	}
+}
+
+- (void)onLabeledResponseExpirationTimer
+{
+	[self.labeledResponseTracker expirePendingRequestsAtTime:[NSDate timeIntervalSinceReferenceDate]];
+	[self _updateLabeledResponseTimerState];
+}
+
 #pragma mark -
 #pragma mark Sending Text
 
@@ -3243,8 +3334,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		case IRCLocalCommandClear: // Command: CLEAR
 		{
 			if (targetChannel) {
+				[self.messageDeduplicator clearTarget:targetChannel.name];
+
 				[mainWindow() clearContentsOfChannel:targetChannel];
 			} else {
+				[self.messageDeduplicator clearTarget:@"*"];
+
 				[mainWindow() clearContentsOfClient:self];
 			}
 
@@ -3256,6 +3351,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 				if (client != self && [TPCPreferences clearAllConnections] == NO) {
 					continue;
 				}
+
+				[client.messageDeduplicator resetAll];
 
 				[mainWindow() clearContentsOfClient:client];
 
@@ -5602,6 +5699,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	logLine.nickname = nickname;
 
 	logLine.messageBody = messageBody;
+	logLine.messageIdentifier = referenceMessage.messageIdentifier;
 
 	/* Has the date changed */
 	TVCLogLine *lastLine = ((channel) ? channel.lastLine : self.lastLine);
@@ -5859,6 +5957,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	self.capabilities = 0;
 	self.capabilityNegotiationIsPaused = NO;
+	[self.capabilityNegotiator reset];
 
 	@synchronized (self.capabilitiesPending) {
 		[self.capabilitiesPending removeAllObjects];
@@ -5902,6 +6001,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.isonRoundTimeoutTimer.context = nil;
 	self.isonRequestsSuspended = NO;
 	[self.isonRoundCoordinator reset];
+	[self.labeledResponseExpirationTimer stop];
+	[self.labeledResponseTracker cancelAllPendingRequests];
 	[self stopPongTimer];
 	[self stopRetryTimer];
 
@@ -6094,6 +6195,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		realName = self.config.nickname;
 	}
 
+	[self.capabilityNegotiator reset];
 	[self sendCapability:@"LS" data:@"302"];
 
 	if (serverPassword) {
@@ -6235,6 +6337,33 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	[self processIncomingMessageAttributes:message];
 
+	NSString *messageLabel = message.messageLabel;
+
+	if (messageLabel.length > 0 &&
+		[message.command isEqualToStringIgnoringCase:@"BATCH"] == NO)
+	{
+		if ([message.command isEqualToStringIgnoringCase:@"ACK"]) {
+			[self.labeledResponseTracker completeLabelWithAck:messageLabel];
+			[self _updateLabeledResponseTimerState];
+			[self postReceivedMessage:message];
+			[self processBundlesServerMessage:message];
+
+			return;
+		}
+
+		if ([self.labeledResponseTracker hasPendingRequestForLabel:messageLabel]) {
+			BOOL consumed = [self.labeledResponseTracker completeLabel:messageLabel withSingleMessage:message];
+			[self _updateLabeledResponseTimerState];
+
+			if (consumed) {
+				[self postReceivedMessage:message];
+				[self processBundlesServerMessage:message];
+
+				return;
+			}
+		}
+	}
+
 	if (message.commandNumeric > 0) {
 		[self receiveNumericReply:message];
 	} else {
@@ -6360,6 +6489,26 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			case IRCRemoteCommandChghost:
 			{
 				[self receiveChangeHost:message];
+
+				break;
+			}
+			case IRCRemoteCommandAck: // Command: ACK (labeled-response)
+			{
+				[self postReceivedMessage:message];
+
+				break;
+			}
+			case IRCRemoteCommandFail: // Command: FAIL (standard-replies)
+			case IRCRemoteCommandWarn: // Command: WARN (standard-replies)
+			case IRCRemoteCommandNote: // Command: NOTE (standard-replies)
+			{
+				[self receiveStandardReply:message];
+
+				break;
+			}
+			case IRCRemoteCommandTagmsg: // Command: TAGMSG (message-tags)
+			{
+				[self receiveTagMessage:message];
 
 				break;
 			}
@@ -6680,6 +6829,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		return;
 	}
 
+	if ([self.messageDeduplicator recordMessageIdentifier:m.messageIdentifier forTarget:channel.name] == NO) {
+		return;
+	}
+
 	NSString *sender = m.senderNickname;
 
 	BOOL isSelfMessage = NO;
@@ -6834,6 +6987,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			query = [mainWindow() selectedChannelOn:self];
 		}
 
+		NSString *dedupTarget = (query.name ?: @"*");
+
+		if ([self.messageDeduplicator recordMessageIdentifier:m.messageIdentifier forTarget:dedupTarget] == NO) {
+			return;
+		}
+
 		/* Do not create query until after ChanServ notices have been processed
 		 so that entry messages do not create a new window. */
 		if (query == nil) {
@@ -6869,6 +7028,14 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	else // NOTICE message
 	{
 		/* Logic for regular messages */
+
+		NSString *dedupTarget = (query.name ?: (isSelfMessage ? target : sender));
+
+		if (dedupTarget.length > 0 &&
+			[self.messageDeduplicator recordMessageIdentifier:m.messageIdentifier forTarget:dedupTarget] == NO)
+		{
+			return;
+		}
 
 		if (query == nil) {
 			newPrivateMessage = YES;
@@ -8244,19 +8411,39 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 		thisBatchMessage.batchIsOpen = NO;
 
-		/* If this batch message has a parent batch, then we 
-		 do not remove this batch or process it until the close
-		 statement for the parent is received. */
+		/* If this batch message has a parent batch, detach its token from
+		 the active lookup table (so the token can be reused) while keeping
+		 the batch and its queued entries intact inside the parent batch until
+		 the parent closes. */
 		if (thisBatchMessage.parentBatchMessage) {
-			return; // Nothing left to do...
+			[self.batchMessages detachEntryWithBatchToken:batchToken];
+
+			return;
 		}
 
 		batchType = thisBatchMessage.batchType;
 
-		/* Process queued entries for this batch message. */
-		/* The method used for processing queued entries will 
-		 also remove it from queue once completed. */
-		[self recursivelyProcessBatchMessage:thisBatchMessage];
+		BOOL consumedByLabeledResponse = NO;
+
+		if ([batchType isEqualToStringIgnoringCase:@"labeled-response"]) {
+			NSString *batchLabel = thisBatchMessage.batchLabel;
+
+			if (batchLabel.length > 0 &&
+				[self.labeledResponseTracker hasPendingRequestForLabel:batchLabel])
+			{
+				NSArray<IRCMessage *> *flattenedMessages = [self _flattenedMessagesInBatchMessage:thisBatchMessage];
+				consumedByLabeledResponse = [self.labeledResponseTracker completeLabel:batchLabel withBatchMessages:flattenedMessages];
+				[self _updateLabeledResponseTimerState];
+			}
+		}
+
+		/* Process queued entries for this batch message unless consumed by a labeled-response handler. */
+		/* The method used for processing queued entries will also remove it from queue once completed. */
+		if (consumedByLabeledResponse) {
+			[self.batchMessages dequeueEntry:thisBatchMessage];
+		} else {
+			[self recursivelyProcessBatchMessage:thisBatchMessage];
+		}
 
 		/* Set vendor specific flags based on BATCH command values */
 		if ([batchType isEqualToString:@"znc.in/playback"]) {
@@ -8283,8 +8470,14 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 		newBatchMessage.batchToken = batchToken;
 		newBatchMessage.batchType = batchType;
+		newBatchMessage.batchParameters = (m.paramsCount > 2) ? [m.params subarrayWithRange:NSMakeRange(2, m.paramsCount - 2)] : @[];
+		newBatchMessage.batchTags = m.messageTags;
 
 		newBatchMessage.parentBatchMessage = parentBatchMessage;
+
+		if (parentBatchMessage != nil) {
+			[parentBatchMessage queueEntry:newBatchMessage];
+		}
 
 		[self.batchMessages queueEntry:newBatchMessage];
 
@@ -8301,6 +8494,38 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			}
 		}
 	}
+}
+
+- (void)receiveStandardReply:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	IRCv3StandardReply *reply = [IRCv3StandardReply replyWithCommand:m.command parameters:m.params];
+
+	if (reply == nil) {
+		return;
+	}
+
+	if ([self postReceivedMessage:m] == NO) {
+		return;
+	}
+
+	IRCChannel *targetChannel = nil;
+
+	if (reply.context.count > 0) {
+		NSString *firstContext = reply.context[0];
+
+		if (firstContext.length > 0) {
+			targetChannel = [self findChannel:firstContext];
+		}
+	}
+
+	[self print:[reply formattedDisplayString]
+			 by:nil
+	  inChannel:targetChannel
+		 asType:TVCLogLineTypeDebug
+		command:m.command
+	 receivedAt:m.receivedAt];
 }
 
 - (void)receiveChangeHost:(IRCMessage *)m
@@ -8345,6 +8570,13 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 {
 	NSParameterAssert(m != nil);
 
+	/* Never swallow nested BATCH commands here; receiveBatch: must register
+	 and close nested batches immediately so their child messages attach
+	 to the right batch in order. */
+	if ([m.command isEqualToStringIgnoringCase:@"BATCH"]) {
+		return NO;
+	}
+
 	NSString *batchToken = m.batchToken;
 
 	if (batchToken) {
@@ -8358,6 +8590,23 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	}
 
 	return NO;
+}
+
+- (NSArray<IRCMessage *> *)_flattenedMessagesInBatchMessage:(IRCMessageBatchMessage *)batchMessage
+{
+	NSParameterAssert(batchMessage != nil);
+
+	NSMutableArray<IRCMessage *> *messages = [NSMutableArray array];
+
+	for (id queuedEntry in batchMessage.queuedEntries) {
+		if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
+			[messages addObject:queuedEntry];
+		} else if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
+			[messages addObjectsFromArray:[self _flattenedMessagesInBatchMessage:queuedEntry]];
+		}
+	}
+
+	return [messages copy];
 }
 
 - (void)recursivelyProcessBatchMessage:(IRCMessageBatchMessage *)batchMessage
@@ -8487,6 +8736,18 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			break;
 		}
+		case ClientIRCv3SupportedCapabilityLabeledResponse:
+		{
+			stringValue = @"labeled-response";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityStandardReplies:
+		{
+			stringValue = @"standard-replies";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityPlayback:
 		{
 			stringValue = @"playback";
@@ -8586,6 +8847,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		return ClientIRCv3SupportedCapabilityMultiPrefix;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"message-tags"]) {
 		return ClientIRCv3SupportedCapabilityMessageTags;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"labeled-response"]) {
+		return ClientIRCv3SupportedCapabilityLabeledResponse;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"standard-replies"]) {
+		return ClientIRCv3SupportedCapabilityStandardReplies;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"identify-msg"]) {
 		return ClientIRCv3SupportedCapabilityIdentifyMsg;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"identify-ctcp"]) {
@@ -8636,10 +8901,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	appendValue(ClientIRCv3SupportedCapabilityIdentifyCTCP);
 	appendValue(ClientIRCv3SupportedCapabilityIdentifyMsg);
 	appendValue(ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL);
+	appendValue(ClientIRCv3SupportedCapabilityLabeledResponse);
 	appendValue(ClientIRCv3SupportedCapabilityMessageTags);
 	appendValue(ClientIRCv3SupportedCapabilityMultiPrefix);
 	appendValue(ClientIRCv3SupportedCapabilityPlayback);
 	appendValue(ClientIRCv3SupportedCapabilityServerTime);
+	appendValue(ClientIRCv3SupportedCapabilityStandardReplies);
 	appendValue(ClientIRCv3SupportedCapabilityUserhostInNames);
 	appendValue(ClientIRCv3SupportedCapabilityZNCCertInfoModule);
 	appendValue(ClientIRCv3SupportedCapabilityZNCPlaybackModule);
@@ -8650,70 +8917,51 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	return stringValue;
 }
 
+- (BOOL)isCapabilityAdvertised:(NSString *)capabilityString
+{
+	NSParameterAssert(capabilityString != nil);
+
+	return [self.capabilityNegotiator isCapabilityAdvertised:capabilityString];
+}
+
+- (nullable NSString *)capabilityValueForName:(NSString *)capabilityString
+{
+	NSParameterAssert(capabilityString != nil);
+
+	return [self.capabilityNegotiator valueForAdvertisedCapability:capabilityString];
+}
+
 - (void)sendNextCapability
 {
 	if (self.capabilityNegotiationIsPaused) {
 		return;
 	}
 
-	@synchronized (self.capabilitiesPending) {
-		/* -CapabilitiesPending can contain values that are used internally for state traking 
-		 and should never meet the socket. To workaround this as best we can, we scan the 
-		 array for the first capability that is acceptable for negotiation. */
-		NSUInteger nextCapabilityIndex =
-		[self.capabilitiesPending indexOfObjectPassingTest:^BOOL(NSNumber *capabilityPending, NSUInteger index, BOOL *stop) {
-			ClientIRCv3SupportedCapability capability = capabilityPending.unsignedIntegerValue;
+	NSString *nextCapability = [self.capabilityNegotiator dequeueNextCapabilityToRequest];
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wtautological-compare"
+	if (nextCapability != nil) {
+		[self sendCapability:@"REQ" data:nextCapability];
 
-			return
-			(capability == ClientIRCv3SupportedCapabilityAwayNotify				||
-			 capability == ClientIRCv3SupportedCapabilityBatch					||
-			 capability == ClientIRCv3SupportedCapabilityChangeHost				||
-			 capability == ClientIRCv3SupportedCapabilityEchoMessage			||
-			 capability == ClientIRCv3SupportedCapabilityIdentifyCTCP			||
-			 capability == ClientIRCv3SupportedCapabilityIdentifyMsg			||
-			 capability == ClientIRCv3SupportedCapabilityMessageTags			||
-			 capability == ClientIRCv3SupportedCapabilityMultiPrefix			||
-			 capability == ClientIRCv3SupportedCapabilitySASLGeneric			||
-			 capability == ClientIRCv3SupportedCapabilityServerTime				||
-			 capability == ClientIRCv3SupportedCapabilityUserhostInNames		||
-			 capability == ClientIRCv3SupportedCapabilityPlanioPlayback			||
-			 capability == ClientIRCv3SupportedCapabilityZNCCertInfoModule		||
-			 capability == ClientIRCv3SupportedCapabilityZNCPlaybackModule		||
-			 capability == ClientIRCv3SupportedCapabilityZNCSelfMessage			||
-			 capability == ClientIRCv3SupportedCapabilityZNCServerTime			||
-			 capability == ClientIRCv3SupportedCapabilityZNCServerTimeISO);
+		return;
+	}
 
-#pragma clang diagnostic pop
-		}];
+	if ([self.capabilityNegotiator shouldSendCapEnd]) {
+		[self.capabilityNegotiator markRegistrationCompleted];
 
-		if (nextCapabilityIndex == NSNotFound) {
-			[self sendCapability:@"END" data:nil];
-
-			return;
-		}
-
-		ClientIRCv3SupportedCapability capability =
-		[self.capabilitiesPending unsignedIntegerAtIndex:nextCapabilityIndex];
-
-		[self.capabilitiesPending removeObjectAtIndex:nextCapabilityIndex];
-
-		NSString *stringValue = [self capabilityStringValue:capability];
-
-		[self sendCapability:@"REQ" data:stringValue];
+		[self sendCapability:@"END" data:nil];
 	}
 }
 
 - (void)pauseCapabilityNegotiation
 {
 	self.capabilityNegotiationIsPaused = YES;
+	[self.capabilityNegotiator pause];
 }
 
 - (void)resumeCapabilityNegotiation
 {
 	self.capabilityNegotiationIsPaused = NO;
+	[self.capabilityNegotiator resume];
 
 	[self sendNextCapability];
 }
@@ -8723,7 +8971,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	NSParameterAssert(capabilityString != nil);
 
 	// Information about several of these supported CAP
-	// extensions can be found at: http://ircv3.atheme.org
+	// extensions can be found at: https://ircv3.net
 
 	if ([capabilityString isEqualToStringIgnoringCase:@"echo-message"]) {
 		return [TPCPreferences enableEchoMessageCapability];
@@ -8735,10 +8983,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	 [capabilityString isEqualToStringIgnoringCase:@"chghost"]					||
 	 [capabilityString isEqualToStringIgnoringCase:@"identify-ctcp"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"identify-msg"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"labeled-response"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"message-tags"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"sasl"]						||
 	 [capabilityString isEqualToStringIgnoringCase:@"server-time"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"standard-replies"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"userhost-in-names"]		||
 	 [capabilityString isEqualToStringIgnoringCase:@"plan.io/playback"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"znc.in/playback"]			||
@@ -8762,6 +9012,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			if ([self sendSASLIdentificationRequest]) {
 				[self pauseCapabilityNegotiation];
 			}
+		} else {
+			[self resetSASLNegotiation];
 		}
 
 		return;
@@ -8797,91 +9049,114 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	}
 }
 
-- (void)processPendingCapability:(NSString *)capabilityString
+- (void)processPendingCapabilityToken:(IRCv3CapabilityToken *)token
 {
-	NSParameterAssert(capabilityString != nil);
+	NSParameterAssert(token != nil);
 
-	NSArray *components = [capabilityString componentsSeparatedByString:@"="];
+	[self.capabilityNegotiator recordAdvertisedToken:token];
 
-	NSString *capability = capabilityString;
-
-	NSArray<NSString *> *capabilityOptions = nil;
-
-	if (components.count == 2) {
-		capability = components[0];
-
-		capabilityOptions = [components[1] componentsSeparatedByString:@","];
-	}
-
-	[self processPendingCapability:capability options:capabilityOptions];
-}
-
-- (void)processPendingCapability:(NSString *)capabilityString options:(nullable NSArray<NSString *> *)capabilityOptions
-{
-	NSParameterAssert(capabilityString != nil);
-
-	if ([self isCapabilitySupported:capabilityString] == NO) {
+	if ([self isCapabilitySupported:token.name] == NO) {
 		return;
 	}
 
-	if ([capabilityString isEqualToString:@"sasl"]) {
-		[self processPendingCapabilityForSASL:capabilityOptions];
+	if ([token.name isEqualToStringIgnoringCase:@"sasl"]) {
+		if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL] == NO) {
+			[self processPendingCapabilityForSASL:token.commaSeparatedOptions];
+		}
 
 		return;
 	}
 
-	ClientIRCv3SupportedCapability capability = [self capabilityFromStringValue:capabilityString];
+	ClientIRCv3SupportedCapability capability = [self capabilityFromStringValue:token.name];
 
-	[self enablePendingCapability:capability];
+	if (capability == 0 || [self isCapabilityEnabled:capability]) {
+		return;
+	}
+
+	NSString *canonicalName = [self capabilityStringValue:capability] ?: token.name;
+
+	[self.capabilityNegotiator enqueueRequestForCapabilityNamed:canonicalName];
 }
 
 - (void)receiveCapabilityOrAuthenticationRequest:(IRCMessage *)m
 {
-	/* Implementation based off Colloquy's own. */
+	/* Implementation based off IRCv3 CAP 302 specification. */
 	NSParameterAssert(m != nil);
 
 	NSAssertReturn([m paramsCount] > 0);
 
 	NSString *command = m.command;
 	NSString *modifier = [m paramAt:0];
-	NSString *subcommand = [m paramAt:1];
-	NSString *actions = [m sequence:2];
 
 	if ([command isEqualToStringIgnoringCase:@"CAP"])
 	{
-		if ([subcommand isEqualToStringIgnoringCase:@"LS"]) {
-			NSArray *caps = [actions componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+		IRCv3CapEvent *event = [IRCv3CapEvent eventWithParameters:m.params];
 
-			for (NSString *cap in caps) {
-				[self processPendingCapability:cap];
-			}
-		} else if ([subcommand isEqualToStringIgnoringCase:@"ACK"]) {
-			NSArray *caps = [actions componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+		if (event != nil) {
+			switch (event.subcommand) {
+				case IRCv3CapSubcommandLS:
+				{
+					[self.capabilityNegotiator beginLSResponseMultiline:event.isMultilineContinuation];
 
-			for (NSString *cap in caps) {
-				[self toggleCapability:cap enabled:YES isUpdateRequest:NO];
-			}
-		} else if ([subcommand isEqualToStringIgnoringCase:@"NAK"]) {
-			NSArray *caps = [actions componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+					for (IRCv3CapabilityToken *token in event.tokens) {
+						[self processPendingCapabilityToken:token];
+					}
 
-			for (NSString *cap in caps) {
-				[self toggleCapability:cap enabled:NO isUpdateRequest:NO];
-			}
-		} else if ([subcommand isEqualToStringIgnoringCase:@"NEW"]) {
-			NSArray *caps = [actions componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+					if (event.isMultilineContinuation == NO) {
+						[self sendNextCapability];
+					}
 
-			for (NSString *cap in caps) {
-				[self processPendingCapability:cap];
-			}
-		} else if ([subcommand isEqualToStringIgnoringCase:@"DEL"]) {
-			NSArray *caps = [actions componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+					break;
+				}
+				case IRCv3CapSubcommandLIST:
+				{
+					break;
+				}
+				case IRCv3CapSubcommandACK:
+				{
+					for (IRCv3CapabilityToken *token in event.tokens) {
+						[self toggleCapability:token.name enabled:(token.isDisable == NO) isUpdateRequest:NO];
+					}
 
-			for (NSString *cap in caps) {
-				[self toggleCapability:cap enabled:NO isUpdateRequest:YES];
+					[self sendNextCapability];
+
+					break;
+				}
+				case IRCv3CapSubcommandNAK:
+				{
+					for (IRCv3CapabilityToken *token in event.tokens) {
+						[self toggleCapability:token.name enabled:NO isUpdateRequest:NO];
+					}
+
+					[self sendNextCapability];
+
+					break;
+				}
+				case IRCv3CapSubcommandNEW:
+				{
+					for (IRCv3CapabilityToken *token in event.tokens) {
+						[self processPendingCapabilityToken:token];
+					}
+
+					[self sendNextCapability];
+
+					break;
+				}
+				case IRCv3CapSubcommandDEL:
+				{
+					for (IRCv3CapabilityToken *token in event.tokens) {
+						[self.capabilityNegotiator removeAdvertisedCapabilityNamed:token.name];
+						[self toggleCapability:token.name enabled:NO isUpdateRequest:YES];
+					}
+
+					break;
+				}
+				case IRCv3CapSubcommandUnknown:
+				{
+					break;
+				}
 			}
 		}
-
-		[self sendNextCapability];
 	}
 	else if ([command isEqualToStringIgnoringCase:@"AUTHENTICATE"])
 	{
@@ -8926,6 +9201,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	if (identificationMechanism != 0) {
 		[self enablePendingCapability:ClientIRCv3SupportedCapabilitySASLGeneric];
+		[self.capabilityNegotiator enqueueRequestForCapabilityNamed:@"sasl"];
 	}
 }
 
@@ -9035,6 +9311,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	/* Manage properties */
 	self.isLoggedIn = YES;
+	[self.capabilityNegotiator markRegistrationCompleted];
 
 	self.supportInfo.serverAddress = m.senderHostmask;
 

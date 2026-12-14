@@ -140,6 +140,20 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	self->_isHistoric = NO;
 }
 
+- (nullable NSString *)messageIdentifier
+{
+	NSString *value = self.messageTags[@"msgid"];
+
+	return (value.length > 0) ? value : nil;
+}
+
+- (nullable NSString *)messageLabel
+{
+	NSString *value = self.messageTags[@"label"];
+
+	return (value.length > 0) ? value : nil;
+}
+
 - (nullable NSString *)senderNickname
 {
 	return self.sender.nickname;

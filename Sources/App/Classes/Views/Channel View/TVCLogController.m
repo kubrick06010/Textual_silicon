@@ -1886,6 +1886,10 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	templateAttributes[@"lineNumber"] = lineNumber;
 
+	if (logLine.messageIdentifier.length > 0) {
+		templateAttributes[@"messageIdentifier"] = logLine.messageIdentifier;
+	}
+
 	templateAttributes[@"lineRenderTime"] = @([NSDate timeIntervalSince1970]);
 
 	// ---- //
