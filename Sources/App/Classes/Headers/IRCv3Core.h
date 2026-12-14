@@ -191,4 +191,27 @@ FOUNDATION_EXPORT NSUInteger const IRCv3MessageDeduplicatorDefaultCapacityPerTar
 - (void)resetAll;
 @end
 
+#pragma mark - IRCv3 User Identity & Metadata Helpers
+
+/* Normalizes an IRCv3 account token (e.g. from ACCOUNT, extended-join, or @account).
+ * Returns nil for nil, empty strings, or "*" (logged out / unauthenticated). */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3NormalizeAccountName(NSString * _Nullable rawAccount);
+
+/* Checks whether a RPL_WHOREPLY (352) flags string contains the server's BOT=<char> mode symbol. */
+FOUNDATION_EXPORT BOOL IRCv3WhoFlagsContainBotMode(NSString * _Nullable flags, NSString * _Nullable botModeSymbol);
+
+/* Formats a human-readable channel line for an IRCv3 invite-notify broadcast targeting another user. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3FormatThirdPartyInviteMessage(NSString *inviterNickname,
+																		  NSString *invitedNickname,
+																		  NSString *channelName);
+
+@interface IRCv3ExtendedJoinInfo : NSObject
+@property (readonly, copy) NSString *channelName;
+@property (readonly) BOOL hasExtendedInfo;
+@property (readonly, copy, nullable) NSString *accountName;
+@property (readonly, copy, nullable) NSString *realName;
+
++ (nullable instancetype)infoWithJoinParameters:(NSArray<NSString *> *)parameters;
+@end
+
 NS_ASSUME_NONNULL_END

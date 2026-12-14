@@ -41,6 +41,7 @@
 #import "TXGlobalModelsPrivate.h"
 #import "IRCClientPrivate.h"
 #import "IRCPrefix.h"
+#import "../Headers/IRCv3Core.h"
 #import "IRCMessageInternal.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -152,6 +153,16 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	NSString *value = self.messageTags[@"label"];
 
 	return (value.length > 0) ? value : nil;
+}
+
+- (nullable NSString *)senderAccountName
+{
+	return IRCv3NormalizeAccountName(self.messageTags[@"account"]);
+}
+
+- (BOOL)senderIsBot
+{
+	return (self.messageTags[@"bot"] != nil || self.messageTags[@"draft/bot"] != nil);
 }
 
 - (nullable NSString *)senderNickname

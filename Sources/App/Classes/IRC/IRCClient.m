@@ -6336,6 +6336,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	NSParameterAssert(message != nil);
 
 	[self processIncomingMessageAttributes:message];
+	[self _updateUserMetadataFromIncomingMessageTags:message];
 
 	NSString *messageLabel = message.messageLabel;
 
@@ -6495,6 +6496,18 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			case IRCRemoteCommandAck: // Command: ACK (labeled-response)
 			{
 				[self postReceivedMessage:message];
+
+				break;
+			}
+			case IRCRemoteCommandAccount: // Command: ACCOUNT (account-notify)
+			{
+				[self receiveAccountNotify:message];
+
+				break;
+			}
+			case IRCRemoteCommandSetname: // Command: SETNAME (setname)
+			{
+				[self receiveSetname:message];
 
 				break;
 			}
@@ -7587,6 +7600,22 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		userMutable.username = m.senderUsername;
 		userMutable.address = m.senderAddress;
 
+		IRCv3ExtendedJoinInfo *extendedJoin = [IRCv3ExtendedJoinInfo infoWithJoinParameters:m.params];
+
+		if (extendedJoin.hasExtendedInfo) {
+			userMutable.accountName = extendedJoin.accountName;
+
+			if (extendedJoin.realName.length > 0) {
+				userMutable.realName = extendedJoin.realName;
+			}
+		} else if (m.senderAccountName != nil) {
+			userMutable.accountName = m.senderAccountName;
+		}
+
+		if (m.senderIsBot) {
+			userMutable.isBot = YES;
+		}
+
 		IRCUser *userAdded = [self addUserAndReturn:userMutable];
 
 		IRCChannelUser *member = [[IRCChannelUser alloc] initWithUser:userAdded];
@@ -8286,8 +8315,40 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	NSAssertReturn([m paramsCount] == 2);
 
 	NSString *sender = m.senderNickname;
-
+	NSString *invitedNickname = [m paramAt:0];
 	NSString *channelName = [m paramAt:1];
+
+	if ([self nicknameIsMyself:invitedNickname] == NO) {
+		/* IRCv3 invite-notify: broadcast about another user invited to a channel.
+		 Never trigger personal invite notifications or auto-join. */
+		IRCChannel *channel = [self findChannel:channelName];
+		IRCAddressBookEntry *ignoreInfo = [self findAddressBookEntryForHostmask:m.senderHostmask];
+
+		BOOL printMessage = [self postReceivedMessage:m withText:channelName destinedFor:channel];
+
+		if (printMessage) {
+			if (channel.config.ignoreGeneralEventMessages) {
+				printMessage = NO;
+			} else if (ignoreInfo && ignoreInfo.ignoreGeneralEventMessages) {
+				printMessage = NO;
+			}
+		}
+
+		if (printMessage && sender.length > 0) {
+			NSString *thirdPartyMessage = IRCv3FormatThirdPartyInviteMessage(sender, invitedNickname, channelName);
+
+			if (thirdPartyMessage != nil) {
+				[self print:thirdPartyMessage
+						 by:nil
+				  inChannel:(channel ?: [mainWindow() selectedChannelOn:self])
+					 asType:TVCLogLineTypeInvite
+					command:m.command
+				 receivedAt:m.receivedAt];
+			}
+		}
+
+		return;
+	}
 
 	NSString *message = TXTLS(@"IRC[qw4-t3]", sender, m.senderUsername, m.senderAddress, channelName);
 
@@ -8558,6 +8619,102 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	}];
 }
 
+- (void)_updateUserMetadataFromIncomingMessageTags:(IRCMessage *)m
+{
+	if (m.senderIsServer) {
+		return;
+	}
+
+	NSString *senderNickname = m.senderNickname;
+
+	if (senderNickname.length == 0) {
+		return;
+	}
+
+	NSString *accountName = m.senderAccountName;
+	BOOL senderIsBot = m.senderIsBot;
+
+	if (accountName == nil && senderIsBot == NO) {
+		return;
+	}
+
+	IRCUser *existingUser = [self findUser:senderNickname];
+
+	if (existingUser == nil) {
+		return;
+	}
+
+	BOOL accountChanged = (accountName != nil &&
+						   (existingUser.accountName == nil ||
+							[existingUser.accountName isEqualToString:accountName] == NO));
+	BOOL botChanged = (senderIsBot && existingUser.isBot == NO);
+
+	if (accountChanged == NO && botChanged == NO) {
+		return;
+	}
+
+	[self modifyUser:existingUser withBlock:^(IRCUserMutable *userMutable) {
+		if (accountChanged) {
+			userMutable.accountName = accountName;
+		}
+
+		if (botChanged) {
+			userMutable.isBot = YES;
+		}
+	}];
+}
+
+- (void)receiveAccountNotify:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	NSAssertReturn([m paramsCount] >= 1);
+
+	NSString *nickname = m.senderNickname;
+
+	if (nickname.length > 0) {
+		NSString *accountName = IRCv3NormalizeAccountName([m paramAt:0]);
+		IRCUser *existingUser = [self findUser:nickname];
+
+		if (existingUser != nil) {
+			BOOL accountChanged = ((existingUser.accountName == nil) != (accountName == nil) ||
+								   (accountName != nil && [existingUser.accountName isEqualToString:accountName] == NO));
+
+			if (accountChanged) {
+				[self modifyUser:existingUser withBlock:^(IRCUserMutable *userMutable) {
+					userMutable.accountName = accountName;
+				}];
+			}
+		}
+	}
+
+	[self postReceivedMessage:m];
+}
+
+- (void)receiveSetname:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	NSAssertReturn([m paramsCount] >= 1);
+
+	NSString *nickname = m.senderNickname;
+
+	if (nickname.length > 0) {
+		NSString *newRealName = [m paramAt:0];
+		IRCUser *existingUser = [self findUser:nickname];
+
+		if (existingUser != nil &&
+			(existingUser.realName == nil || [existingUser.realName isEqualToString:newRealName] == NO))
+		{
+			[self modifyUser:existingUser withBlock:^(IRCUserMutable *userMutable) {
+				userMutable.realName = newRealName;
+			}];
+		}
+	}
+
+	[self postReceivedMessage:m];
+}
+
 #pragma mark -
 #pragma mark BATCH Command
 
@@ -8688,6 +8845,18 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 #pragma clang diagnostic ignored "-Wswitch"
 
 	switch (capability) {
+		case ClientIRCv3SupportedCapabilityAccountNotify:
+		{
+			stringValue = @"account-notify";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityAccountTag:
+		{
+			stringValue = @"account-tag";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityAwayNotify:
 		{
 			stringValue = @"away-notify";
@@ -8697,6 +8866,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		case ClientIRCv3SupportedCapabilityBatch:
 		{
 			stringValue = @"batch";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityBotMode:
+		{
+			stringValue = @"bot-mode";
 
 			break;
 		}
@@ -8712,6 +8887,18 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			break;
 		}
+		case ClientIRCv3SupportedCapabilityExtendedJoin:
+		{
+			stringValue = @"extended-join";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityExtendedMonitor:
+		{
+			stringValue = @"extended-monitor";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityIdentifyCTCP:
 		{
 			stringValue = @"identify-ctcp";
@@ -8721,6 +8908,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		case ClientIRCv3SupportedCapabilityIdentifyMsg:
 		{
 			stringValue = @"identify-msg";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityInviteNotify:
+		{
+			stringValue = @"invite-notify";
 
 			break;
 		}
@@ -8767,6 +8960,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		case ClientIRCv3SupportedCapabilityServerTime:
 		{
 			stringValue = @"server-time";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilitySetname:
+		{
+			stringValue = @"setname";
 
 			break;
 		}
@@ -8835,7 +9034,11 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 {
 	NSParameterAssert(capabilityString != nil);
 
-	if ([capabilityString isEqualToStringIgnoringCase:@"away-notify"]) {
+	if ([capabilityString isEqualToStringIgnoringCase:@"account-notify"]) {
+		return ClientIRCv3SupportedCapabilityAccountNotify;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"account-tag"]) {
+		return ClientIRCv3SupportedCapabilityAccountTag;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"away-notify"]) {
 		return ClientIRCv3SupportedCapabilityAwayNotify;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"batch"]) {
 		return ClientIRCv3SupportedCapabilityBatch;
@@ -8843,6 +9046,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		return ClientIRCv3SupportedCapabilityChangeHost;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"echo-message"]) {
 		return ClientIRCv3SupportedCapabilityEchoMessage;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"extended-join"]) {
+		return ClientIRCv3SupportedCapabilityExtendedJoin;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"extended-monitor"]) {
+		return ClientIRCv3SupportedCapabilityExtendedMonitor;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"invite-notify"]) {
+		return ClientIRCv3SupportedCapabilityInviteNotify;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]) {
 		return ClientIRCv3SupportedCapabilityMultiPrefix;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"message-tags"]) {
@@ -8859,6 +9068,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		return ClientIRCv3SupportedCapabilitySASLGeneric;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"server-time"]) {
 		return ClientIRCv3SupportedCapabilityServerTime;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"setname"]) {
+		return ClientIRCv3SupportedCapabilitySetname;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"userhost-in-names"]) {
 		return ClientIRCv3SupportedCapabilityUserhostInNames;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"plan.io/playback"]) {
@@ -8894,18 +9105,24 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		}
 	};
 
+	appendValue(ClientIRCv3SupportedCapabilityAccountNotify);
+	appendValue(ClientIRCv3SupportedCapabilityAccountTag);
 	appendValue(ClientIRCv3SupportedCapabilityAwayNotify);
 	appendValue(ClientIRCv3SupportedCapabilityBatch);
 	appendValue(ClientIRCv3SupportedCapabilityChangeHost);
 	appendValue(ClientIRCv3SupportedCapabilityEchoMessage);
+	appendValue(ClientIRCv3SupportedCapabilityExtendedJoin);
+	appendValue(ClientIRCv3SupportedCapabilityExtendedMonitor);
 	appendValue(ClientIRCv3SupportedCapabilityIdentifyCTCP);
 	appendValue(ClientIRCv3SupportedCapabilityIdentifyMsg);
+	appendValue(ClientIRCv3SupportedCapabilityInviteNotify);
 	appendValue(ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL);
 	appendValue(ClientIRCv3SupportedCapabilityLabeledResponse);
 	appendValue(ClientIRCv3SupportedCapabilityMessageTags);
 	appendValue(ClientIRCv3SupportedCapabilityMultiPrefix);
 	appendValue(ClientIRCv3SupportedCapabilityPlayback);
 	appendValue(ClientIRCv3SupportedCapabilityServerTime);
+	appendValue(ClientIRCv3SupportedCapabilitySetname);
 	appendValue(ClientIRCv3SupportedCapabilityStandardReplies);
 	appendValue(ClientIRCv3SupportedCapabilityUserhostInNames);
 	appendValue(ClientIRCv3SupportedCapabilityZNCCertInfoModule);
@@ -8978,16 +9195,22 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	}
 
 	return
-	([capabilityString isEqualToStringIgnoringCase:@"away-notify"]				||
+	([capabilityString isEqualToStringIgnoringCase:@"account-notify"]			||
+	 [capabilityString isEqualToStringIgnoringCase:@"account-tag"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"away-notify"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"batch"]					||
 	 [capabilityString isEqualToStringIgnoringCase:@"chghost"]					||
+	 [capabilityString isEqualToStringIgnoringCase:@"extended-join"]			||
+	 [capabilityString isEqualToStringIgnoringCase:@"extended-monitor"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"identify-ctcp"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"identify-msg"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"invite-notify"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"labeled-response"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"message-tags"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"sasl"]						||
 	 [capabilityString isEqualToStringIgnoringCase:@"server-time"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"setname"]					||
 	 [capabilityString isEqualToStringIgnoringCase:@"standard-replies"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"userhost-in-names"]		||
 	 [capabilityString isEqualToStringIgnoringCase:@"plan.io/playback"]			||
@@ -9652,6 +9875,17 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		{
 			NSAssertReturn([m paramsCount] > 2);
 
+			if (numeric == RPL_WHOISBOT) {
+				NSString *botNickname = [m paramAt:1];
+				IRCUser *existingBot = [self findUser:botNickname];
+
+				if (existingBot != nil && existingBot.isBot == NO) {
+					[self modifyUser:existingBot withBlock:^(IRCUserMutable *userMutable) {
+						userMutable.isBot = YES;
+					}];
+				}
+			}
+
 			if (printMessage) {
 				[self printReply:m inChannel:[mainWindow() selectedChannelOn:self]];
 			}
@@ -9815,6 +10049,21 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		case RPL_WHOISACCOUNT:
 		{
 			NSAssertReturn([m paramsCount] == 4);
+
+			NSString *whoisNickname = [m paramAt:1];
+			NSString *whoisAccount = IRCv3NormalizeAccountName([m paramAt:2]);
+			IRCUser *existingUser = [self findUser:whoisNickname];
+
+			if (existingUser != nil) {
+				BOOL accountChanged = ((existingUser.accountName == nil) != (whoisAccount == nil) ||
+									   (whoisAccount != nil && [existingUser.accountName isEqualToString:whoisAccount] == NO));
+
+				if (accountChanged) {
+					[self modifyUser:existingUser withBlock:^(IRCUserMutable *userMutable) {
+						userMutable.accountName = whoisAccount;
+					}];
+				}
+			}
 
 			NSAssertReturn(printMessage);
 
@@ -10068,6 +10317,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			BOOL isAway = NO;
 			BOOL isIRCop = NO;
+			BOOL isBot = IRCv3WhoFlagsContainBotMode(flags, self.supportInfo.botModeSymbol);
 
 			// Field Syntax: <H|G>[*][@|+]
 			// Strip G or H (away status).
@@ -10120,6 +10370,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			userMutable.isAway = isAway;
 			userMutable.isIRCop = isIRCop;
+
+			if (isBot || self.supportInfo.botModeSymbol.length == 1) {
+				userMutable.isBot = isBot;
+			}
 
 			userMutable.realName = realName;
 
@@ -10804,6 +11058,15 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			[self enableCapability:ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL];
 
+			NSString *localAccount = IRCv3NormalizeAccountName([m paramAt:2]);
+			IRCUser *localUser = (self.userNickname.length > 0) ? [self findUser:self.userNickname] : nil;
+
+			if (localUser != nil) {
+				[self modifyUser:localUser withBlock:^(IRCUserMutable *userMutable) {
+					userMutable.accountName = localAccount;
+				}];
+			}
+
 			if (printMessage) {
 				[self print:[m sequence:3]
 						 by:nil
@@ -10820,6 +11083,14 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 			NSAssertReturn([m paramsCount] == 3);
 
 			[self resetSASLNegotiation];
+
+			IRCUser *localUser = (self.userNickname.length > 0) ? [self findUser:self.userNickname] : nil;
+
+			if (localUser != nil && localUser.accountName != nil) {
+				[self modifyUser:localUser withBlock:^(IRCUserMutable *userMutable) {
+					userMutable.accountName = nil;
+				}];
+			}
 
 			if (printMessage) {
 				[self print:[m sequence:2]

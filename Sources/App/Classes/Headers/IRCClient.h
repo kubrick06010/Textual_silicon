@@ -81,7 +81,15 @@ typedef NS_OPTIONS(NSUInteger, ClientIRCv3SupportedCapability) {
 	ClientIRCv3SupportedCapabilityChangeHost			= 1 << 15, // YES if the CHGHOST CAP supported
 	ClientIRCv3SupportedCapabilityMessageTags			= 1 << 16, // YES if the message-tags CAP supported
 	ClientIRCv3SupportedCapabilityLabeledResponse		= 1UL << 17, // YES if the labeled-response CAP supported
-	ClientIRCv3SupportedCapabilityStandardReplies		= 1UL << 18  // YES if the standard-replies CAP supported
+	ClientIRCv3SupportedCapabilityStandardReplies		= 1UL << 18, // YES if the standard-replies CAP supported
+	ClientIRCv3SupportedCapabilityAccountTag			= 1UL << 19, // YES if the account-tag CAP supported
+	ClientIRCv3SupportedCapabilityAccountNotify			= 1UL << 20, // YES if the account-notify CAP supported
+	ClientIRCv3SupportedCapabilityExtendedJoin			= 1UL << 21, // YES if the extended-join CAP supported
+	// Bits 22..28 are reserved for internal SASL/ZNC/Planio capability flags in IRCClientPrivate.h
+	ClientIRCv3SupportedCapabilityInviteNotify			= 1UL << 29, // YES if the invite-notify CAP supported
+	ClientIRCv3SupportedCapabilitySetname				= 1UL << 30, // YES if the setname CAP supported
+	ClientIRCv3SupportedCapabilityExtendedMonitor		= 1UL << 31, // YES if the extended-monitor CAP supported
+	ClientIRCv3SupportedCapabilityBotMode				= 1UL << 32  // YES if ISUPPORT BOT=<char> is advertised
 };
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientConfigurationWasUpdatedNotification;
