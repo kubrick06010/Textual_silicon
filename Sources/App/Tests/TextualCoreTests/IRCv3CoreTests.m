@@ -818,4 +818,76 @@
 	XCTAssertNil([store activePolicyForHostname:@"irc.libera.chat" atTimestamp:(t0 + 20.0)]);
 }
 
+#pragma mark - Multiline (draft/multiline)
+
+- (void)testMultilineLimitsParsing
+{
+	IRCv3MultilineLimits *both = [IRCv3MultilineLimits limitsWithCapabilityValue:@"max-bytes=4096,max-lines=24"];
+	XCTAssertNotNil(both);
+	XCTAssertEqual(both.maxBytes, 4096U);
+	XCTAssertEqual(both.maxLines, 24U);
+
+	IRCv3MultilineLimits *bytesOnly = [IRCv3MultilineLimits limitsWithCapabilityValue:@"max-bytes=2048"];
+	XCTAssertNotNil(bytesOnly);
+	XCTAssertEqual(bytesOnly.maxBytes, 2048U);
+	XCTAssertEqual(bytesOnly.maxLines, 0U);
+
+	XCTAssertNil([IRCv3MultilineLimits limitsWithCapabilityValue:@"max-lines=10"]);
+	XCTAssertNil([IRCv3MultilineLimits limitsWithCapabilityValue:@"max-bytes=0"]);
+	XCTAssertNil([IRCv3MultilineLimits limitsWithCapabilityValue:@""]);
+}
+
+- (void)testMultilineAssemblyOutgoingSplittingAndWireFormatting
+{
+	/* Incoming assembly preserves blank lines and concatenates concat-tagged lines */
+	NSArray<IRCv3MultilineBatchLine *> *incoming = @[
+		[IRCv3MultilineBatchLine lineWithText:@"hello " isConcatenation:NO],
+		[IRCv3MultilineBatchLine lineWithText:@"world" isConcatenation:YES],
+		[IRCv3MultilineBatchLine lineWithText:@"" isConcatenation:NO],
+		[IRCv3MultilineBatchLine lineWithText:@"line 3" isConcatenation:NO]
+	];
+	XCTAssertEqualObjects(IRCv3AssembleIncomingMultilineText(incoming), @"hello world\n\nline 3");
+
+	/* Short single line does not use a multiline batch */
+	XCTAssertNil(IRCv3BuildOutgoingMultilineLines(@"just one line", 4096, 24, 400));
+
+	/* Multi-line with CRLF and blank line round-trips cleanly */
+	NSArray<IRCv3MultilineBatchLine *> *built =
+		IRCv3BuildOutgoingMultilineLines(@"first\r\n\r\nthird", 4096, 24, 400);
+	XCTAssertNotNil(built);
+	XCTAssertEqual(built.count, 3U);
+	XCTAssertEqualObjects(built[1].text, @"");
+	XCTAssertFalse(built[1].isConcatenation);
+	XCTAssertEqualObjects(IRCv3AssembleIncomingMultilineText(built), @"first\n\nthird");
+
+	/* Long UTF-8 line splits with concat at safe emoji boundaries */
+	NSString *emojiRun = @"\U0001F680\U0001F680\U0001F680\U0001F680"; /* 16 UTF-8 bytes */
+	NSArray<IRCv3MultilineBatchLine *> *concatBuilt =
+		IRCv3BuildOutgoingMultilineLines(emojiRun, 100, 10, 9);
+	XCTAssertNotNil(concatBuilt);
+	XCTAssertEqual(concatBuilt.count, 2U);
+	XCTAssertFalse(concatBuilt[0].isConcatenation);
+	XCTAssertTrue(concatBuilt[1].isConcatenation);
+	XCTAssertEqualObjects(IRCv3AssembleIncomingMultilineText(concatBuilt), emojiRun);
+
+	/* Respects max-bytes and max-lines ceilings */
+	XCTAssertNil(IRCv3BuildOutgoingMultilineLines(@"a\nb\nc", 3, 10, 400));
+	XCTAssertNil(IRCv3BuildOutgoingMultilineLines(@"a\nb\nc", 100, 2, 400));
+
+	/* Wire formatting emits opening BATCH (with optional +reply), child lines, and closing BATCH */
+	NSArray<NSString *> *wire = IRCv3MultilineBatchWireLines(@"tsml1",
+															 @"draft/multiline",
+															 @"PRIVMSG",
+															 @"#dev",
+															 concatBuilt,
+															 (@{ @"+reply" : @"m-10" }),
+															 @"draft/multiline-concat");
+	XCTAssertNotNil(wire);
+	XCTAssertEqual(wire.count, 4U);
+	XCTAssertEqualObjects(wire[0], @"@+reply=m-10 BATCH +tsml1 draft/multiline #dev");
+	XCTAssertEqualObjects(wire[1], @"@batch=tsml1 PRIVMSG #dev :\U0001F680\U0001F680");
+	XCTAssertEqualObjects(wire[2], @"@batch=tsml1;draft/multiline-concat PRIVMSG #dev :\U0001F680\U0001F680");
+	XCTAssertEqualObjects(wire[3], @"BATCH -tsml1");
+}
+
 @end

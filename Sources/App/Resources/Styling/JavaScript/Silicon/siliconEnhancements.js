@@ -167,6 +167,13 @@
 						parts.push(val);
 					}
 				} else if (child.nodeType === 1) {
+					var tag = (child.tagName || child.nodeName || "").toLowerCase();
+
+					if (tag === "br") {
+						parts.push(" ");
+						continue;
+					}
+
 					if (elementHasClass(child, "senderContainer") ||
 						elementHasClass(child, "silicon-reply-ref") ||
 						elementHasClass(child, "silicon-reactions") ||

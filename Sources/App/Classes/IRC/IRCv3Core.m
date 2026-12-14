@@ -3394,4 +3394,256 @@ static NSUInteger const IRCv3STSMaxCachedHosts = 512;
 
 @end
 
+#pragma mark - IRCv3 Multiline (draft/multiline)
+
+static NSUInteger const IRCv3MultilineMaxBytesCeiling = 65536;
+static NSUInteger const IRCv3MultilineDefaultMaxLinesSafetyCap = 100;
+static NSUInteger const IRCv3MultilineDefaultSingleLineByteBudget = 400;
+
+@implementation IRCv3MultilineLimits
+
++ (nullable instancetype)limitsWithCapabilityValue:(nullable NSString *)capabilityValue
+{
+	if (capabilityValue.length == 0) {
+		return nil;
+	}
+
+	NSArray<NSString *> *pairs = [capabilityValue componentsSeparatedByString:@","];
+	uint64_t parsedMaxBytes = 0;
+	uint64_t parsedMaxLines = 0;
+
+	for (NSString *rawPair in pairs) {
+		if (rawPair.length == 0) {
+			continue;
+		}
+
+		NSRange eqRange = [rawPair rangeOfString:@"="];
+
+		if (eqRange.location == NSNotFound) {
+			continue;
+		}
+
+		NSString *key = [rawPair substringToIndex:eqRange.location].lowercaseString;
+		NSString *value = [rawPair substringFromIndex:NSMaxRange(eqRange)];
+
+		if ([key isEqualToString:@"max-bytes"]) {
+			uint64_t val = 0;
+
+			if (IRCv3ParseStrictUInt64Token(value, &val) && val > 0ULL) {
+				parsedMaxBytes = MIN(val, (uint64_t)IRCv3MultilineMaxBytesCeiling);
+			}
+		} else if ([key isEqualToString:@"max-lines"]) {
+			uint64_t val = 0;
+
+			if (IRCv3ParseStrictUInt64Token(value, &val) && val > 0ULL) {
+				parsedMaxLines = MIN(val, (uint64_t)IRCv3MultilineDefaultMaxLinesSafetyCap);
+			}
+		}
+	}
+
+	/* Per IRCv3 draft/multiline spec, max-bytes MUST be present and positive. */
+	if (parsedMaxBytes == 0ULL) {
+		return nil;
+	}
+
+	IRCv3MultilineLimits *limits = [IRCv3MultilineLimits new];
+	limits->_maxBytes = (NSUInteger)parsedMaxBytes;
+	limits->_maxLines = (NSUInteger)parsedMaxLines;
+
+	return limits;
+}
+
+@end
+
+@implementation IRCv3MultilineBatchLine
+
++ (instancetype)lineWithText:(NSString *)text isConcatenation:(BOOL)isConcatenation
+{
+	IRCv3MultilineBatchLine *line = [IRCv3MultilineBatchLine new];
+	line->_text = [text copy] ?: @"";
+	line->_isConcatenation = isConcatenation;
+
+	return line;
+}
+
+@end
+
+NSString *IRCv3AssembleIncomingMultilineText(NSArray<IRCv3MultilineBatchLine *> *lines)
+{
+	if (lines.count == 0) {
+		return @"";
+	}
+
+	NSMutableString *assembled = [NSMutableString string];
+
+	for (NSUInteger i = 0; i < lines.count; i++) {
+		IRCv3MultilineBatchLine *line = lines[i];
+
+		if (i > 0 && line.isConcatenation == NO) {
+			[assembled appendString:@"\n"];
+		}
+
+		if (line.text.length > 0) {
+			[assembled appendString:line.text];
+		}
+	}
+
+	return [assembled copy];
+}
+
+static NSArray<NSString *> *IRCv3SplitStringByUTF8ByteBudget(NSString *line, NSUInteger byteBudget)
+{
+	if (line.length == 0 || [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= byteBudget) {
+		return @[line];
+	}
+
+	NSMutableArray<NSString *> *chunks = [NSMutableArray array];
+	NSUInteger totalLength = line.length;
+	NSUInteger cursor = 0;
+
+	while (cursor < totalLength) {
+		NSUInteger chunkStart = cursor;
+		NSUInteger chunkEnd = cursor;
+		NSUInteger chunkBytes = 0;
+
+		while (chunkEnd < totalLength) {
+			NSRange graphemeRange = [line rangeOfComposedCharacterSequenceAtIndex:chunkEnd];
+			NSString *grapheme = [line substringWithRange:graphemeRange];
+			NSUInteger graphemeBytes = [grapheme lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+
+			if (chunkEnd > chunkStart && (chunkBytes + graphemeBytes) > byteBudget) {
+				break;
+			}
+
+			chunkEnd = NSMaxRange(graphemeRange);
+			chunkBytes += graphemeBytes;
+
+			if (chunkBytes >= byteBudget) {
+				break;
+			}
+		}
+
+		[chunks addObject:[line substringWithRange:NSMakeRange(chunkStart, chunkEnd - chunkStart)]];
+		cursor = chunkEnd;
+	}
+
+	return [chunks copy];
+}
+
+NSArray<IRCv3MultilineBatchLine *> * _Nullable IRCv3BuildOutgoingMultilineLines(NSString *text,
+																				 NSUInteger maxBytes,
+																				 NSUInteger maxLines,
+																				 NSUInteger singleLineByteBudget)
+{
+	if (text.length == 0 || maxBytes == 0) {
+		return nil;
+	}
+
+	NSUInteger budget = (singleLineByteBudget > 0) ? singleLineByteBudget : IRCv3MultilineDefaultSingleLineByteBudget;
+
+	/* Normalize CRLF and lone CR to LF. */
+	NSString *normalized = [text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+	normalized = [normalized stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+
+	BOOL hasNewline = ([normalized rangeOfString:@"\n"].location != NSNotFound);
+	NSUInteger totalUTF8Bytes = [normalized lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+
+	/* Fits in a single ordinary IRC line with no line breaks -> no batch overhead needed. */
+	if (hasNewline == NO && totalUTF8Bytes <= budget) {
+		return nil;
+	}
+
+	/* Exceeds server's advertised max-bytes limit -> fall back to legacy splitting. */
+	if (totalUTF8Bytes > maxBytes) {
+		return nil;
+	}
+
+	NSUInteger effectiveMaxLines = (maxLines > 0)
+		? MIN(maxLines, IRCv3MultilineDefaultMaxLinesSafetyCap)
+		: IRCv3MultilineDefaultMaxLinesSafetyCap;
+
+	NSArray<NSString *> *rawLines = [normalized componentsSeparatedByString:@"\n"];
+	NSMutableArray<IRCv3MultilineBatchLine *> *result = [NSMutableArray arrayWithCapacity:rawLines.count];
+
+	for (NSString *rawLine in rawLines) {
+		if (rawLine.length == 0) {
+			[result addObject:[IRCv3MultilineBatchLine lineWithText:@"" isConcatenation:NO]];
+		} else {
+			NSArray<NSString *> *pieces = IRCv3SplitStringByUTF8ByteBudget(rawLine, budget);
+
+			for (NSUInteger i = 0; i < pieces.count; i++) {
+				[result addObject:[IRCv3MultilineBatchLine lineWithText:pieces[i] isConcatenation:(i > 0)]];
+			}
+		}
+
+		if (result.count > effectiveMaxLines) {
+			return nil;
+		}
+	}
+
+	if (result.count < 2) {
+		return nil;
+	}
+
+	return [result copy];
+}
+
+NSArray<NSString *> * _Nullable IRCv3MultilineBatchWireLines(NSString *batchReference,
+															  NSString *batchType,
+															  NSString *command,
+															  NSString *target,
+															  NSArray<IRCv3MultilineBatchLine *> *lines,
+															  NSDictionary<NSString *, NSString *> * _Nullable batchTags,
+															  NSString *concatTagKey)
+{
+	if (batchReference.length == 0 ||
+		batchType.length == 0 ||
+		command.length == 0 ||
+		target.length == 0 ||
+		lines.count == 0 ||
+		concatTagKey.length == 0)
+	{
+		return nil;
+	}
+
+	if ([batchReference rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound ||
+		[target rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound)
+	{
+		return nil;
+	}
+
+	NSMutableArray<NSString *> *wireLines = [NSMutableArray arrayWithCapacity:(lines.count + 2)];
+
+	NSString *openBody = [NSString stringWithFormat:@"BATCH +%@ %@ %@", batchReference, batchType, target];
+	NSString *openLine = IRCv3PrependMessageTagsToLine(batchTags, openBody);
+
+	if (openLine == nil) {
+		return nil;
+	}
+
+	[wireLines addObject:openLine];
+
+	for (IRCv3MultilineBatchLine *line in lines) {
+		NSMutableDictionary<NSString *, NSString *> *childTags = [NSMutableDictionary dictionaryWithCapacity:2];
+		childTags[@"batch"] = batchReference;
+
+		if (line.isConcatenation) {
+			childTags[concatTagKey] = @"";
+		}
+
+		NSString *childBody = [NSString stringWithFormat:@"%@ %@ :%@", command, target, line.text];
+		NSString *childWire = IRCv3PrependMessageTagsToLine(childTags, childBody);
+
+		if (childWire == nil) {
+			return nil;
+		}
+
+		[wireLines addObject:childWire];
+	}
+
+	[wireLines addObject:[NSString stringWithFormat:@"BATCH -%@", batchReference]];
+
+	return [wireLines copy];
+}
+
 NS_ASSUME_NONNULL_END

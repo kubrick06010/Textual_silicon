@@ -18,6 +18,10 @@ No. Textual Silicon is not affiliated with, endorsed by, or supported by Codeux 
 
 The current target is arm64 on macOS 12.0 or later. Intel compatibility is outside the initial scope. Release notes and CI artifacts are the authority for a particular build.
 
+## Does Textual Silicon support modern IRCv3 features?
+
+Yes. Textual Silicon negotiates modern IRCv3 capabilities automatically when advertised by your server or bouncer, including `CAP LS 302`, `message-tags`, `msgid` deduplication, `labeled-response`, `standard-replies`, `SASL SCRAM-SHA-256`, `sts`, `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot`, `extended-monitor`, `draft/chathistory`, `draft/read-marker`, `draft/multiline`, `+reply`, and `+draft/react`. See the [User guide]({{ '/user-guide/' | relative_url }}) for the full overview.
+
 ## Why is a GitHub release unsigned or blocked by macOS?
 
 The automated Apple Silicon artifacts are currently ad hoc signed and not notarized. They are published as prereleases while the project establishes its own Developer ID identity, bundle identifiers, entitlements, and distribution process. Verify the checksum and download only from the project repository before deciding whether to run a prerelease. If Finder reports the app as damaged after the checksum passes, remove its quarantine flag with `xattr -dr com.apple.quarantine /path/to/Textual.app` and launch it again.

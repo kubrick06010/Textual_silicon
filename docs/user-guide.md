@@ -99,10 +99,11 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
 - **User identity and metadata:** `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot` (`BOT=` ISUPPORT and `@bot`), `extended-monitor`, and opt-in `echo-message` (disabled by default).
 - **History and read synchronization:** `draft/chathistory` (`/chathistory [limit | latest | before | after | around | between | targets] ...`) with desktop-notification suppression during history batches, and bidirectional `draft/read-marker` (`MARKREAD`) synchronization across devices.
 - **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message (or right-click it) to **Reply** or **React** without typing message IDs:
-  - Selecting **Reply** opens a reply bar above the message input showing the referenced author and snippet; press **Return** to send the reply with `@+reply=<msgid>`, click the bar to jump back to the original message, or press **Escape** / click **✕** to cancel. Pending replies are kept per channel.
+  - Selecting **Reply** opens a reply bar above the message input showing the referenced author and snippet; press **Return** to send the reply with `@+reply=<msgid>`, click the bar to jump back to the original message, or press **Escape** / click **✕** to cancel. Pending replies are kept per channel or query.
   - Selecting **React** (or clicking an existing reaction pill) sends an IRCv3 `TAGMSG` with `+draft/react` and `+reply` and updates compact reaction pills under the target message without adding noise to plain-text logs.
   - Power users and scripts can also use `/reply <msgid> <message>` and `/react <msgid> <emoji>`.
   - On legacy servers without `message-tags`, reply and reaction controls stay hidden automatically.
+- **Native multi-line messages (`draft/multiline`):** on servers advertising `draft/multiline` (`max-bytes` / `max-lines`), incoming multi-line batches render as a single entry with line breaks and blank lines preserved, and outgoing multi-line pastes within the server's limits are sent atomically in a single `BATCH` (with automatic `draft/multiline-concat` splitting for long lines and graceful fallback to traditional line-by-line sending when limits are exceeded or OTR encryption is active).
 
 ## Chat encryption
 

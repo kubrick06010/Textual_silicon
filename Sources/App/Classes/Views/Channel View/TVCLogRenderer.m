@@ -859,7 +859,8 @@ NSString * const TVCLogRendererResultsOriginalBodyWithoutEffectsAttribute = @"TV
 
 	// --- //
 
-	/* Escape spaces that are prefix and suffix characters */
+	/* Escape spaces that are prefix and suffix characters, and preserve line breaks
+	 (e.g. from IRCv3 draft/multiline messages) before template newline stripping. */
 	if (escapeBody) {
 		if ([html hasPrefix:@" "]) {
 			html = [html stringByReplacingCharactersInRange:NSMakeRange(0, 1)
@@ -869,6 +870,14 @@ NSString * const TVCLogRendererResultsOriginalBodyWithoutEffectsAttribute = @"TV
 		if ([html hasSuffix:@" "]) {
 			html = [html stringByReplacingCharactersInRange:NSMakeRange((html.length - 1), 1)
 												 withString:@"&nbsp;"];
+		}
+
+		if ([html rangeOfString:@"\n"].location != NSNotFound ||
+			[html rangeOfString:@"\r"].location != NSNotFound)
+		{
+			html = [html stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+			html = [html stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+			html = [html stringByReplacingOccurrencesOfString:@"\n" withString:@"<br>"];
 		}
 	}
 

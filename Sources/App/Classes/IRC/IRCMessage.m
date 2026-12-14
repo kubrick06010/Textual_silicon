@@ -212,6 +212,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	object->_isPrintOnlyMessage = self->_isPrintOnlyMessage;
 	object->_messageTags = self->_messageTags;
 	object->_params = self->_params;
+	object->_parentBatchMessage = self->_parentBatchMessage;
 	object->_receivedAt = self->_receivedAt;
 	object->_sender = self->_sender;
 }
