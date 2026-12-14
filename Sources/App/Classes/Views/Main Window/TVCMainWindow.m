@@ -621,10 +621,16 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 		return;
 	}
 
-	id selectedItem = self.selectedItem;
+	IRCTreeItem *selectedItem = self.selectedItem;
 
 	if (selectedItem) {
 		[selectedItem resetState];
+
+		IRCChannel *selectedChannel = selectedItem.associatedChannel;
+
+		if (selectedChannel != nil) {
+			[selectedItem.associatedClient markChannelAsRead:selectedChannel];
+		}
 	}
 
 	[TVCDockIcon updateDockIcon];
@@ -700,6 +706,13 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 - (void)windowDidResignKey:(NSNotification *)notification
 {
 	self.lastKeyWindowStateChange = [NSDate timeIntervalSince1970];
+
+	IRCTreeItem *selectedItem = self.selectedItem;
+	IRCChannel *selectedChannel = selectedItem.associatedChannel;
+
+	if (selectedChannel != nil) {
+		[selectedItem.associatedClient markChannelAsRead:selectedChannel];
+	}
 
 	[self reloadSubviewDrawings];
 }
@@ -1143,6 +1156,7 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 			}
 
 			[c resetState];
+			[u markChannelAsRead:c];
 		}
 	}
 
@@ -1985,6 +1999,12 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 	/* Reset state of selections */
 	if (itemChangedFrom) {
 		[itemChangedFrom resetState];
+
+		IRCChannel *channelFrom = itemChangedFrom.associatedChannel;
+
+		if (channelFrom != nil) {
+			[itemChangedFrom.associatedClient markChannelAsRead:channelFrom];
+		}
 	}
 
 	if (itemChangedTo) {
@@ -1993,6 +2013,12 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 		}
 
 		[itemChangedTo resetState];
+
+		IRCChannel *channelTo = itemChangedTo.associatedChannel;
+
+		if (channelTo != nil) {
+			[itemChangedTo.associatedClient markChannelAsRead:channelTo];
+		}
 	}
 
 	/* Notify WebKit its selection status has changed */

@@ -65,6 +65,7 @@ typedef NS_ENUM(NSUInteger, IRCISupportInfoListType)
 @property (readonly) NSUInteger maximumTopicLength; // 0 = no limit
 @property (readonly) NSUInteger maximumModeCount;
 @property (readonly) NSUInteger maximumMonitorTargets; // 0 = no limit
+@property (readonly) NSUInteger maximumChatHistoryLimit; // 0 = unspecified/no server cap (IRCv3 CHATHISTORY=<n>)
 @property (readonly) IRCNicknameCaseMapping nicknameCaseMapping;
 @property (readonly, copy) NSArray<NSString *> *channelNamePrefixes;
 @property (readonly, copy) NSArray<NSString *> *statusMessageModeSymbols;
