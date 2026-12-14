@@ -3201,23 +3201,6 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 				if (pendingDraft != nil && [self supportsIRCv3RepliesAndReactionsForChannel:channel]) {
 					pendingReplyId = pendingDraft.messageIdentifier;
-
-					/* Legacy-client fallback: prepend "<nick>: " in channels for non-action replies
-					 so clients without IRCv3 +reply preserve context and trigger highlights. */
-					if (command == IRCRemoteCommandPrivmsg && channel.isChannel) {
-						NSString *mentionPrefix =
-							IRCv3ReplyMentionFallbackPrefix(line.string,
-															pendingDraft.senderNickname,
-															self.userNickname,
-															YES);
-
-						if (mentionPrefix.length > 0) {
-							NSMutableAttributedString *prefixedLine =
-								[[NSMutableAttributedString alloc] initWithString:mentionPrefix];
-							[prefixedLine appendAttributedString:line];
-							line = [prefixedLine copy];
-						}
-					}
 				}
 
 				consumedPendingReply = YES;
@@ -3270,21 +3253,13 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	IRCv3ReplyDraft *pendingDraft = [self pendingReplyDraftForChannel:channel];
 	NSString *replyId = nil;
-	NSString *effectiveText = rawText;
 
 	if (pendingDraft != nil && [self supportsIRCv3RepliesAndReactionsForChannel:channel]) {
 		replyId = pendingDraft.messageIdentifier;
-
-		if (command == IRCRemoteCommandPrivmsg && channel.isChannel) {
-			effectiveText = IRCv3ApplyReplyMentionFallback(rawText,
-														   pendingDraft.senderNickname,
-														   self.userNickname,
-														   YES);
-		}
 	}
 
 	NSArray<IRCv3MultilineBatchLine *> *batchLines =
-		IRCv3BuildOutgoingMultilineLines(effectiveText,
+		IRCv3BuildOutgoingMultilineLines(rawText,
 										 self.multilineLimits.maxBytes,
 										 self.multilineLimits.maxLines,
 										 400);
@@ -3343,7 +3318,7 @@ replyToMessageIdentifier:replyId
 	completionBlock:nil];
 	}
 
-	[self processBundlesUserMessage:effectiveText command:commandName];
+	[self processBundlesUserMessage:rawText command:commandName];
 
 	return YES;
 }

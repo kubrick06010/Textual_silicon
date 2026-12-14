@@ -3394,7 +3394,7 @@ static NSUInteger const IRCv3STSMaxCachedHosts = 512;
 
 @end
 
-#pragma mark - IRCv3 Multiline (draft/multiline) & Reply Mention Fallback
+#pragma mark - IRCv3 Multiline (draft/multiline)
 
 static NSUInteger const IRCv3MultilineMaxBytesCeiling = 65536;
 static NSUInteger const IRCv3MultilineDefaultMaxLinesSafetyCap = 100;
@@ -3644,63 +3644,6 @@ NSArray<NSString *> * _Nullable IRCv3MultilineBatchWireLines(NSString *batchRefe
 	[wireLines addObject:[NSString stringWithFormat:@"BATCH -%@", batchReference]];
 
 	return [wireLines copy];
-}
-
-NSString * _Nullable IRCv3ReplyMentionFallbackPrefix(NSString *messageText,
-													  NSString * _Nullable replyTargetNickname,
-													  NSString * _Nullable localNickname,
-													  BOOL isChannel)
-{
-	if (isChannel == NO || replyTargetNickname.length == 0 || messageText.length == 0) {
-		return nil;
-	}
-
-	if (localNickname.length > 0 &&
-		[replyTargetNickname caseInsensitiveCompare:localNickname] == NSOrderedSame)
-	{
-		return nil;
-	}
-
-	NSString *trimmedLeading = [messageText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-
-	if (trimmedLeading.length == 0) {
-		return nil;
-	}
-
-	/* Allow an optional leading "@" (e.g. "@alice yes") without adding a duplicate prefix. */
-	NSString *candidate = [trimmedLeading hasPrefix:@"@"] ? [trimmedLeading substringFromIndex:1] : trimmedLeading;
-
-	if (candidate.length >= replyTargetNickname.length) {
-		NSString *leadingSlice = [candidate substringToIndex:replyTargetNickname.length];
-
-		if ([leadingSlice caseInsensitiveCompare:replyTargetNickname] == NSOrderedSame) {
-			if (candidate.length == replyTargetNickname.length) {
-				return nil;
-			}
-
-			unichar nextChar = [candidate characterAtIndex:replyTargetNickname.length];
-
-			if (nextChar == ':' || nextChar == ',' || nextChar == ' ' || nextChar == '\t' || nextChar == '\n') {
-				return nil;
-			}
-		}
-	}
-
-	return [replyTargetNickname stringByAppendingString:@": "];
-}
-
-NSString *IRCv3ApplyReplyMentionFallback(NSString *messageText,
-										  NSString * _Nullable replyTargetNickname,
-										  NSString * _Nullable localNickname,
-										  BOOL isChannel)
-{
-	NSString *prefix = IRCv3ReplyMentionFallbackPrefix(messageText, replyTargetNickname, localNickname, isChannel);
-
-	if (prefix == nil) {
-		return messageText;
-	}
-
-	return [prefix stringByAppendingString:messageText];
 }
 
 NS_ASSUME_NONNULL_END

@@ -458,7 +458,7 @@ FOUNDATION_EXPORT NSString * const IRCv3STSPolicyStoreUserDefaultsKey;
 - (void)resetAll;
 @end
 
-#pragma mark - IRCv3 Multiline (draft/multiline) & Reply Mention Fallback
+#pragma mark - IRCv3 Multiline (draft/multiline)
 
 @interface IRCv3MultilineLimits : NSObject
 @property (readonly) NSUInteger maxBytes;
@@ -493,16 +493,5 @@ FOUNDATION_EXPORT NSArray<NSString *> * _Nullable IRCv3MultilineBatchWireLines(N
 																			   NSArray<IRCv3MultilineBatchLine *> *lines,
 																			   NSDictionary<NSString *, NSString *> * _Nullable batchTags,
 																			   NSString *concatTagKey);
-
-/* Legacy-client fallback for +reply in channels: returns "<replyTargetNickname>: " when
- * replying to another user in a channel and messageText does not already begin with their nick. */
-FOUNDATION_EXPORT NSString * _Nullable IRCv3ReplyMentionFallbackPrefix(NSString *messageText,
-																	   NSString * _Nullable replyTargetNickname,
-																	   NSString * _Nullable localNickname,
-																	   BOOL isChannel);
-FOUNDATION_EXPORT NSString *IRCv3ApplyReplyMentionFallback(NSString *messageText,
-														   NSString * _Nullable replyTargetNickname,
-														   NSString * _Nullable localNickname,
-														   BOOL isChannel);
 
 NS_ASSUME_NONNULL_END

@@ -818,7 +818,7 @@
 	XCTAssertNil([store activePolicyForHostname:@"irc.libera.chat" atTimestamp:(t0 + 20.0)]);
 }
 
-#pragma mark - Multiline (draft/multiline) & Reply Mention Fallback
+#pragma mark - Multiline (draft/multiline)
 
 - (void)testMultilineLimitsParsing
 {
@@ -888,27 +888,6 @@
 	XCTAssertEqualObjects(wire[1], @"@batch=tsml1 PRIVMSG #dev :\U0001F680\U0001F680");
 	XCTAssertEqualObjects(wire[2], @"@batch=tsml1;draft/multiline-concat PRIVMSG #dev :\U0001F680\U0001F680");
 	XCTAssertEqualObjects(wire[3], @"BATCH -tsml1");
-}
-
-- (void)testReplyMentionFallbackPrefix
-{
-	/* Adds "<nick>: " in channels when replying to another user */
-	XCTAssertEqualObjects(IRCv3ApplyReplyMentionFallback(@"Sounds good!", @"alice", @"bob", YES),
-						  @"alice: Sounds good!");
-
-	/* Never duplicates an existing mention prefix (case-insensitive or @nick) */
-	XCTAssertEqualObjects(IRCv3ApplyReplyMentionFallback(@"Alice: Sounds good!", @"alice", @"bob", YES),
-						  @"Alice: Sounds good!");
-	XCTAssertEqualObjects(IRCv3ApplyReplyMentionFallback(@"alice, agreed", @"alice", @"bob", YES),
-						  @"alice, agreed");
-	XCTAssertEqualObjects(IRCv3ApplyReplyMentionFallback(@"@alice agreed", @"alice", @"bob", YES),
-						  @"@alice agreed");
-
-	/* Never prefixes in queries or when replying to yourself */
-	XCTAssertEqualObjects(IRCv3ApplyReplyMentionFallback(@"Sounds good!", @"alice", @"bob", NO),
-						  @"Sounds good!");
-	XCTAssertEqualObjects(IRCv3ApplyReplyMentionFallback(@"Adding a note", @"bob", @"BOB", YES),
-						  @"Adding a note");
 }
 
 @end
