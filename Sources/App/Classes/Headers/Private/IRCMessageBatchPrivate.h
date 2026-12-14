@@ -45,6 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)queueEntry:(id)entry;
 - (void)dequeueEntry:(id)entry;
+- (void)detachEntryWithBatchToken:(NSString *)batchToken;
 - (void)dequeueEntries;
 
 - (id)queuedEntryWithBatchToken:(NSString *)batchToken;
@@ -57,6 +58,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL batchIsOpen;
 @property (nonatomic, copy) NSString *batchToken;
 @property (nonatomic, copy, nullable) NSString *batchType;
+@property (nonatomic, copy, nullable) NSArray<NSString *> *batchParameters;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *batchTags;
+@property (readonly, copy, nullable) NSString *batchLabel;
 @property (readonly, copy) NSArray *queuedEntries;
 @property (nonatomic, weak) IRCMessageBatchMessage *parentBatchMessage;
 

@@ -40,6 +40,7 @@
 #import "IRCClient.h"
 #import "IRCISupportInfo.h"
 #import "IRCColorFormat.h"
+#import "../../Headers/IRCv3Core.h"
 #import "TPCPreferencesLocal.h"
 #import "TVCLogRenderer.h"
 
@@ -694,43 +695,15 @@ return_method:
 #endif
 }
 
-/* Source: https://ircv3.net/specs/core/message-tags-3.2.html */
+/* Source: https://ircv3.net/specs/extensions/message-tags.html */
 - (NSString *)encodedMessageTagString
 {
-	if (self.length == 0) {
-		return self;
-	}
-
-	NSMutableString *bob = [self mutableCopy];
-	
-	[bob replaceOccurrencesOfString:@"\\" withString:@"\\\\" options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@";" withString:@"\\:" options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@" " withString:@"\\s" options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@"\r" withString:@"\\r" options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@"\n" withString:@"\\n" options:0 range:bob.range];
-	
-	return [bob copy];
+	return IRCv3EncodeMessageTagValue(self);
 }
 
 - (NSString *)decodedMessageTagString
 {
-	if (self.length == 0) {
-		return self;
-	}
-
-	NSMutableString *bob = [self mutableCopy];
-	
-	if ([bob hasSuffix:@"\\"]) {
-		[bob deleteCharactersInRange:NSMakeRange((bob.length - 1), 1)];
-	}
-	
-	[bob replaceOccurrencesOfString:@"\\:" withString:@";" options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@"\\\\" withString:@"\\" options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@"\\s" withString:@" " options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@"\\r" withString:@"\r" options:0 range:bob.range];
-	[bob replaceOccurrencesOfString:@"\\n" withString:@"\n" options:0 range:bob.range];
-	
-	return [bob copy];
+	return IRCv3DecodeMessageTagValue(self);
 }
 
 - (BOOL)isModeSymbol

@@ -54,7 +54,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSDictionary *)queuedEntries
 {
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			return @{};
 		}
@@ -65,7 +65,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)dequeueEntries
 {
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			return;
 		}
@@ -78,7 +78,7 @@ NS_ASSUME_NONNULL_BEGIN
 {
 	NSParameterAssert(entry != nil);
 
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			return;
 		}
@@ -103,6 +103,19 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 }
 
+- (void)detachEntryWithBatchToken:(NSString *)batchToken
+{
+	NSParameterAssert(batchToken != nil);
+
+	@synchronized(self) {
+		if (self.internalBatchEntries == nil) {
+			return;
+		}
+
+		[self.internalBatchEntries removeObjectForKey:batchToken];
+	}
+}
+
 - (void)queueEntry:(id)entry
 {
 	NSParameterAssert(entry != nil);
@@ -113,7 +126,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 	NSString *batchToken = [entry batchToken];
 
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			self.internalBatchEntries = [NSMutableDictionary dictionary];
 		}
@@ -126,7 +139,7 @@ NS_ASSUME_NONNULL_BEGIN
 {
 	NSParameterAssert(batchToken != nil);
 
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			return nil;
 		}
@@ -141,9 +154,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 @implementation IRCMessageBatchMessage
 
+- (nullable NSString *)batchLabel
+{
+	NSString *value = self.batchTags[@"label"];
+
+	return (value.length > 0) ? value : nil;
+}
+
 - (NSArray *)queuedEntries
 {
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			return @[];
 		}
@@ -154,7 +174,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)dequeueEntries
 {
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			return;
 		}
@@ -173,7 +193,7 @@ NS_ASSUME_NONNULL_BEGIN
 		return;
 	}
 
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			self.internalBatchEntries = [NSMutableArray array];
 		}
@@ -192,7 +212,7 @@ NS_ASSUME_NONNULL_BEGIN
 		return;
 	}
 
-	@synchronized(self.internalBatchEntries) {
+	@synchronized(self) {
 		if (self.internalBatchEntries == nil) {
 			return;
 		}

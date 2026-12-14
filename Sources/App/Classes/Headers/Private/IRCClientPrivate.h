@@ -37,6 +37,7 @@
 
 #import "TLONotificationController.h"
 #import "IRCClient.h"
+#import "IRCv3Core.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -130,6 +131,18 @@ enum {
 
 /* Manual, developer-facing notification smoke test. */
 - (void)runNotificationDiagnostic;
+
+/* IRCv3 labeled-response sending helpers.
+ * Returns the generated @label value if sent with labeled-response enabled,
+ * or nil if disconnected or labeled-response is not negotiated. */
+- (nullable NSString *)sendLineWithLabel:(NSString *)line
+								 timeout:(NSTimeInterval)timeout
+							  completion:(nullable IRCv3LabeledResponseHandler)completion;
+
+- (nullable NSString *)sendCommandWithLabel:(NSString *)command
+								  arguments:(nullable NSArray<NSString *> *)arguments
+									timeout:(NSTimeInterval)timeout
+								 completion:(nullable IRCv3LabeledResponseHandler)completion;
 @end
 
 NS_ASSUME_NONNULL_END
