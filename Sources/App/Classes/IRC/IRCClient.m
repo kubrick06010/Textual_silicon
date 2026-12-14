@@ -86,6 +86,7 @@
 #import "TPCApplicationInfo.h"
 #import "TPCPathInfo.h"
 #import "TPCPreferencesLocalPrivate.h"
+#import "TPCPreferencesReload.h"
 #import "TPCPreferencesUserDefaults.h"
 #import "TPCResourceManager.h"
 #import "TPCThemeController.h"
