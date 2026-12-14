@@ -241,8 +241,8 @@
 						  @"[WARN MARKREAD/INVALID_TIMESTAMP (#irc 2026-99-99)] Ignored");
 
 	/* Malformed replies rejected safely */
-	XCTAssertNil([IRCv3StandardReply replyWithCommand:@"FAIL" parameters:@[@"ONLY_TWO", @"PARAMS"]]);
-	XCTAssertNil([IRCv3StandardReply replyWithCommand:@"PRIVMSG" parameters:@[@"#chan", @"CODE", @"desc"]]);
+	XCTAssertNil(([IRCv3StandardReply replyWithCommand:@"FAIL" parameters:@[@"ONLY_TWO", @"PARAMS"]]));
+	XCTAssertNil(([IRCv3StandardReply replyWithCommand:@"PRIVMSG" parameters:@[@"#chan", @"CODE", @"desc"]]));
 }
 
 #pragma mark - Labeled Response Tracker
@@ -270,7 +270,7 @@
 		batchResult = response;
 		return NO;
 	}];
-	XCTAssertFalse([tracker completeLabel:label2 withBatchMessages:@[@"311", @"318"]]);
+	XCTAssertFalse(([tracker completeLabel:label2 withBatchMessages:@[@"311", @"318"]]));
 	XCTAssertEqual(batchResult.kind, IRCv3LabeledResponseKindBatch);
 	XCTAssertEqualObjects(batchResult.messages, (@[@"311", @"318"]));
 
