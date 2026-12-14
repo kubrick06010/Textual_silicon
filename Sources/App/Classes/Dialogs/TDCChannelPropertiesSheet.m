@@ -74,6 +74,7 @@ typedef NS_ENUM(NSUInteger, TDCChannelPropertiesSheetSelection)
 @property (nonatomic, weak) IBOutlet NSButton *showTreeBadgeCountCheck;
 @property (nonatomic, weak) IBOutlet NSButton *ignoreHighlightsCheck;
 @property (nonatomic, weak) IBOutlet NSButton *ignoreGeneralEventMessagesCheck;
+@property (nonatomic, weak) IBOutlet NSButton *disableTypingIndicatorsCheck;
 @property (nonatomic, weak) IBOutlet NSSegmentedControl *contentViewTabView;
 @property (nonatomic, weak) IBOutlet TVCValidatedTextField *channelNameTextField;
 @property (nonatomic, weak) IBOutlet NSTextField *labelTextField;
@@ -274,6 +275,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 
 	self.ignoreGeneralEventMessagesCheck.state = self.config.ignoreGeneralEventMessages;
 	self.ignoreHighlightsCheck.state = self.config.ignoreHighlights;
+	self.disableTypingIndicatorsCheck.state = self.config.disableTypingIndicators;
 
 	self.disableInlineMediaCheck.state = self.config.inlineMediaDisabled;
 	self.enableInlineMediaCheck.state = self.config.inlineMediaEnabled;
@@ -455,6 +457,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 
 	self.config.ignoreGeneralEventMessages = self.ignoreGeneralEventMessagesCheck.state;
 	self.config.ignoreHighlights = self.ignoreHighlightsCheck.state;
+	self.config.disableTypingIndicators = self.disableTypingIndicatorsCheck.state;
 
 	self.config.inlineMediaDisabled = self.disableInlineMediaCheck.state;
 	self.config.inlineMediaEnabled = self.enableInlineMediaCheck.state;

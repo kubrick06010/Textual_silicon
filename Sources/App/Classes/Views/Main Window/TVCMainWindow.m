@@ -126,6 +126,34 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 	return status;
 }
 
+static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
+
+@interface TVCMainWindowTypingIndicatorBarView : NSView
+@end
+
+@implementation TVCMainWindowTypingIndicatorBarView
+
+- (BOOL)isOpaque
+{
+	return YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+	if ([self needsToDrawRect:dirtyRect] == NO) {
+		return;
+	}
+
+	[[NSColor windowBackgroundColor] setFill];
+	NSRectFill(dirtyRect);
+
+	NSRect dividerRect = NSMakeRect(0.0, NSMaxY(self.bounds) - 1.0, NSWidth(self.bounds), 1.0);
+	[[NSColor separatorColor] setFill];
+	NSRectFill(dividerRect);
+}
+
+@end
+
 @interface TVCMainWindow ()
 @property (nonatomic, weak, readwrite) IBOutlet TVCMainWindowChannelView *channelView;
 @property (nonatomic, weak, readwrite) IBOutlet TVCMainWindowTitlebarAccessoryView *titlebarAccessoryView;
@@ -151,6 +179,8 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 @property (nonatomic, copy, nullable) NSValue *cachedSwipeOriginPoint;
 @property (nonatomic, assign, readwrite) double textSizeMultiplier;
 @property (nonatomic, assign, readwrite) BOOL reloadingTheme;
+@property (nonatomic, strong, nullable) TVCMainWindowTypingIndicatorBarView *typingIndicatorBarView;
+@property (nonatomic, strong, nullable) NSTextField *typingIndicatorLabel;
 @end
 
 #define _treeDragItemType		TVCServerListDragType
@@ -209,6 +239,8 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 	self.alphaValue = [TPCPreferences mainWindowTransparency];
 
 	[self addAccessoryViewsToTitlebar];
+
+	[self setupTypingIndicatorBarView];
 
 	[self updateAppearance];
 
@@ -286,6 +318,88 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 							   selector:@selector(typingStateChanged:)
 								   name:IRCClientTypingStateDidChangeNotification
 								 object:nil];
+
+	[RZNotificationCenter() addObserver:self
+							   selector:@selector(typingPreferencesDidChange:)
+								   name:TPCPreferencesUserDefaultsDidChangeNotification
+								 object:nil];
+}
+
+- (void)setupTypingIndicatorBarView
+{
+	NSView *rootView = self.contentView;
+	NSView *splitView = self.contentSplitView;
+	NSView *loadingView = self.loadingScreen;
+	NSView *inputBackgroundView = self.inputTextField.enclosingScrollView.superview;
+	NSView *inputContentView = inputBackgroundView.superview;
+
+	if (rootView == nil || splitView == nil || inputContentView == nil || self.typingIndicatorBarView != nil) {
+		return;
+	}
+
+	NSMutableArray<NSLayoutConstraint *> *constraintsToDeactivate = [NSMutableArray array];
+
+	for (NSLayoutConstraint *constraint in rootView.constraints) {
+		BOOL touchesInputTop =
+			(constraint.firstItem == inputContentView && constraint.firstAttribute == NSLayoutAttributeTop) ||
+			(constraint.secondItem == inputContentView && constraint.secondAttribute == NSLayoutAttributeTop);
+
+		if (touchesInputTop) {
+			BOOL touchesSplitBottom =
+				(constraint.firstItem == splitView && constraint.firstAttribute == NSLayoutAttributeBottom) ||
+				(constraint.secondItem == splitView && constraint.secondAttribute == NSLayoutAttributeBottom);
+			BOOL touchesLoadingBottom =
+				(loadingView != nil &&
+				 ((constraint.firstItem == loadingView && constraint.firstAttribute == NSLayoutAttributeBottom) ||
+				  (constraint.secondItem == loadingView && constraint.secondAttribute == NSLayoutAttributeBottom)));
+
+			if (touchesSplitBottom || touchesLoadingBottom) {
+				[constraintsToDeactivate addObject:constraint];
+			}
+		}
+	}
+
+	[NSLayoutConstraint deactivateConstraints:constraintsToDeactivate];
+
+	TVCMainWindowTypingIndicatorBarView *barView = [[TVCMainWindowTypingIndicatorBarView alloc] initWithFrame:NSZeroRect];
+	barView.translatesAutoresizingMaskIntoConstraints = NO;
+
+	NSTextField *label = [NSTextField labelWithString:@""];
+	label.translatesAutoresizingMaskIntoConstraints = NO;
+	label.font = [NSFont systemFontOfSize:11.0];
+	label.textColor = [NSColor secondaryLabelColor];
+	label.lineBreakMode = NSLineBreakByTruncatingTail;
+	label.usesSingleLineMode = YES;
+	label.accessibilityElement = NO;
+	[label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	[barView addSubview:label];
+	[rootView addSubview:barView];
+
+	NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray arrayWithArray:@[
+		[barView.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor],
+		[barView.trailingAnchor constraintEqualToAnchor:rootView.trailingAnchor],
+		[barView.heightAnchor constraintEqualToConstant:TVCMainWindowTypingIndicatorBarHeight],
+		[barView.bottomAnchor constraintEqualToAnchor:inputContentView.topAnchor],
+		[splitView.bottomAnchor constraintEqualToAnchor:barView.topAnchor],
+		[label.centerYAnchor constraintEqualToAnchor:barView.centerYAnchor],
+		[label.trailingAnchor constraintEqualToAnchor:barView.trailingAnchor constant:-12.0]
+	]];
+
+	if (inputBackgroundView != nil) {
+		[constraints addObject:[label.leadingAnchor constraintEqualToAnchor:inputBackgroundView.leadingAnchor constant:2.0]];
+	} else {
+		[constraints addObject:[label.leadingAnchor constraintEqualToAnchor:barView.leadingAnchor constant:12.0]];
+	}
+
+	if (loadingView != nil && loadingView.superview == rootView) {
+		[constraints addObject:[loadingView.bottomAnchor constraintEqualToAnchor:barView.topAnchor]];
+	}
+
+	[NSLayoutConstraint activateConstraints:constraints];
+
+	self.typingIndicatorBarView = barView;
+	self.typingIndicatorLabel = label;
 }
 
 - (void)configureKeyboardNavigationAndAccessibility
@@ -327,7 +441,32 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 - (void)typingStateChanged:(NSNotification *)notification
 {
 	if (notification.object == self.selectedClient) {
-		[self updateTitle];
+		[self updateTypingIndicator];
+	}
+}
+
+- (void)typingPreferencesDidChange:(NSNotification *)notification
+{
+	[self updateTypingIndicator];
+}
+
+- (void)updateTypingIndicator
+{
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateTypingIndicator) object:nil];
+
+	if (self.typingIndicatorLabel == nil) {
+		return;
+	}
+
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+	NSString *typingIndicator = (u != nil && c != nil) ? [u typingIndicatorForChannel:c] : nil;
+
+	self.typingIndicatorLabel.stringValue = (typingIndicator ?: @"");
+	self.typingIndicatorLabel.accessibilityElement = (typingIndicator.length > 0);
+
+	if (typingIndicator.length > 0) {
+		[self performSelector:@selector(updateTypingIndicator) withObject:nil afterDelay:2.0];
 	}
 }
 
@@ -353,6 +492,8 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 	self.userInterfaceObjects = appearance;
 
 	[self updateVibrancyWithAppearance:appearance];
+
+	[self.typingIndicatorBarView setNeedsDisplay:YES];
 
 	[self notifyApplicationAppearanceChanged];
 }
@@ -420,6 +561,8 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 - (void)prepareForApplicationTermination
 {
 	LogToConsoleTerminationProgress("Removing main window observers");
+
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateTypingIndicator) object:nil];
 
 	[RZNotificationCenter() removeObserver:self];
 
@@ -1407,7 +1550,7 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 				return YES;
 			} else if ([scope isEqualToString:@"display"]) {
 				[RZUserDefaults() setBool:enable forKey:@"DisplayTypingIndicators"];
-				[self updateTitle];
+				[self updateTypingIndicator];
 				[client printDebugInformation:(enable ? @"IRCv3 typing indicators: display enabled." : @"IRCv3 typing indicators: display disabled.")];
 
 				return YES;
@@ -2130,6 +2273,8 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 	IRCClient *u = self.selectedClient;
 	IRCChannel *c = self.selectedChannel;
 
+	[self updateTypingIndicator];
+
 	if (u == nil && c == nil) {
 		self.title = [TPCApplicationInfo applicationName];
 		self.subtitle = nil;
@@ -2139,18 +2284,7 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 		return;
 	}
 
-	NSString *connectionStatus = TVCMainWindowConnectionStatusForClient(u);
-	NSString *typingIndicator = (c != nil) ? [u typingIndicatorForChannel:c] : nil;
-
-	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateTitle) object:nil];
-
-	if (typingIndicator.length > 0) {
-		self.subtitle = typingIndicator;
-
-		[self performSelector:@selector(updateTitle) withObject:nil afterDelay:2.0];
-	} else {
-		self.subtitle = connectionStatus;
-	}
+	self.subtitle = TVCMainWindowConnectionStatusForClient(u);
 
 	NSMutableString *title = [NSMutableString string];
 

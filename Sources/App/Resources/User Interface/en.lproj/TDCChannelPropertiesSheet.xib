@@ -20,6 +20,7 @@
                 <outlet property="defaultModesTextField" destination="251" id="kwe-lU-JDc"/>
                 <outlet property="defaultTopicTextField" destination="250" id="Hda-fW-5nU"/>
                 <outlet property="disableInlineMediaCheck" destination="279" id="7I7-HB-2wf"/>
+                <outlet property="disableTypingIndicatorsCheck" destination="tYp-Ch-001" id="tYp-Ch-006"/>
                 <outlet property="enableInlineMediaCheck" destination="HBZ-KH-HBg" id="7cz-Ws-kfR"/>
                 <outlet property="ignoreGeneralEventMessagesCheck" destination="281" id="Nmo-db-2KD"/>
                 <outlet property="ignoreHighlightsCheck" destination="111" id="334"/>
@@ -119,7 +120,7 @@ DQ
             <point key="canvasLocation" x="-303.5" y="312"/>
         </window>
         <view translatesAutoresizingMaskIntoConstraints="NO" id="109" userLabel="General">
-            <rect key="frame" x="0.0" y="0.0" width="325" height="397"/>
+            <rect key="frame" x="0.0" y="0.0" width="325" height="426"/>
             <subviews>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="122">
                     <rect key="frame" x="18" y="163" width="123" height="18"/>
@@ -184,8 +185,15 @@ DQ
                     </buttonCell>
                 </button>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="111">
-                    <rect key="frame" x="18" y="17" width="134" height="18"/>
+                    <rect key="frame" x="18" y="46" width="134" height="18"/>
                     <buttonCell key="cell" type="check" title="Disable highlights" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="142">
+                        <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                        <font key="font" metaFont="system"/>
+                    </buttonCell>
+                </button>
+                <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-001">
+                    <rect key="frame" x="18" y="17" width="178" height="18"/>
+                    <buttonCell key="cell" type="check" title="Disable typing indicators" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="tYp-Ch-002">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
                     </buttonCell>
@@ -301,7 +309,10 @@ DQ
                 <constraint firstItem="mTi-kP-NmV" firstAttribute="centerX" secondItem="109" secondAttribute="centerX" id="I5o-hF-pWD"/>
                 <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="281" secondAttribute="trailing" constant="20" id="KFT-6R-hb3"/>
                 <constraint firstItem="H9C-8w-CEX" firstAttribute="leading" secondItem="109" secondAttribute="leading" constant="20" id="KK8-pv-GNL"/>
-                <constraint firstAttribute="bottom" secondItem="111" secondAttribute="bottom" constant="18" id="NzL-uL-fla"/>
+                <constraint firstAttribute="bottom" secondItem="tYp-Ch-001" secondAttribute="bottom" constant="18" id="NzL-uL-fla"/>
+                <constraint firstItem="tYp-Ch-001" firstAttribute="top" secondItem="111" secondAttribute="bottom" constant="13" id="tYp-Ch-003"/>
+                <constraint firstItem="tYp-Ch-001" firstAttribute="leading" secondItem="111" secondAttribute="leading" id="tYp-Ch-004"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-001" secondAttribute="trailing" constant="20" id="tYp-Ch-005"/>
                 <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="356" secondAttribute="trailing" constant="20" id="O5T-ex-QX7"/>
                 <constraint firstItem="312" firstAttribute="leading" secondItem="mTi-kP-NmV" secondAttribute="leading" id="PBF-nw-WHa"/>
                 <constraint firstItem="H9C-8w-CEX" firstAttribute="top" secondItem="109" secondAttribute="top" constant="18" id="QOs-5X-jJd"/>

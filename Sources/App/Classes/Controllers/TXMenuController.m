@@ -3278,7 +3278,13 @@ NS_ASSUME_NONNULL_BEGIN
 		return;
 	}
 
+	BOOL previousTypingIndicatorsDisabled = c.config.disableTypingIndicators;
+
 	[c updateConfig:config];
+
+	if (previousTypingIndicatorsDisabled != config.disableTypingIndicators) {
+		[u setTypingIndicatorsDisabled:config.disableTypingIndicators forChannel:c];
+	}
 
 	[worldController() save];
 }
