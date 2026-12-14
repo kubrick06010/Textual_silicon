@@ -261,6 +261,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) IRCv3LabeledResponseTracker *labeledResponseTracker;
 @property (nonatomic, strong) IRCv3MessageDeduplicator *messageDeduplicator;
 @property (nonatomic, strong) IRCv3ReadMarkerTracker *readMarkerTracker;
+@property (nonatomic, strong) IRCv3ReactionTracker *reactionTracker;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, IRCv3ReplyDraft *> *pendingReplyDraftsByChannelId;
 @property (nonatomic, strong) IRCClientRequestedCommands *requestedCommands;
 @property (nonatomic, strong) IRCIsonRoundCoordinator *isonRoundCoordinator;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCTimedCommand *> *timedCommands;
@@ -348,6 +350,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.labeledResponseTracker = [IRCv3LabeledResponseTracker new];
 	self.messageDeduplicator = [IRCv3MessageDeduplicator new];
 	self.readMarkerTracker = [IRCv3ReadMarkerTracker new];
+	self.reactionTracker = [IRCv3ReactionTracker new];
+	self.pendingReplyDraftsByChannelId = [NSMutableDictionary dictionary];
 
 	self.lastMessageServerTime = self.config.lastMessageServerTime;
 
@@ -443,6 +447,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.logFile = nil;
 	self.messageDeduplicator = nil;
 	self.readMarkerTracker = nil;
+	self.reactionTracker = nil;
+	self.pendingReplyDraftsByChannelId = nil;
 	self.socket = nil;
 	self.supportInfo = nil;
 	self.timedCommands = nil;
@@ -1306,6 +1312,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	[self.messageDeduplicator clearTarget:channel.name];
 	[self.readMarkerTracker clearTarget:channel.name];
+	[self.reactionTracker clearTarget:channel.name];
+	[self clearPendingReplyDraftForChannel:channel];
 
 	@synchronized(self.channelListPrivate) {
 		[self.channelListPrivate removeObjectIdenticalTo:channel];
@@ -3134,6 +3142,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		}
 	}
 
+	NSString *pendingReplyId = nil;
+	BOOL consumedPendingReply = NO;
+
 	for (__strong NSAttributedString *line in lines) {
 		NSString *lineString = line.string;
 
@@ -3162,17 +3173,44 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 				line = [line attributedSubstringFromIndex:1];
 			}
 
-			[self sendText:line asCommand:command toChannel:channel];
+			if (consumedPendingReply == NO) {
+				IRCv3ReplyDraft *pendingDraft = [self pendingReplyDraftForChannel:channel];
+
+				if (pendingDraft != nil && [self supportsIRCv3RepliesAndReactionsForChannel:channel]) {
+					pendingReplyId = pendingDraft.messageIdentifier;
+				}
+
+				consumedPendingReply = YES;
+
+				if (pendingDraft != nil) {
+					[self clearPendingReplyDraftForChannel:channel];
+				}
+			}
+
+			[self sendText:line
+				 asCommand:command
+				 toChannel:channel
+			withEncryption:YES
+  replyToMessageIdentifier:pendingReplyId];
 		}
 	}
 }
 
 - (void)sendText:(NSAttributedString *)string asCommand:(IRCRemoteCommand)command toChannel:(IRCChannel *)channel
 {
-	[self sendText:string asCommand:command toChannel:channel withEncryption:YES];
+	[self sendText:string asCommand:command toChannel:channel withEncryption:YES replyToMessageIdentifier:nil];
 }
 
 - (void)sendText:(NSAttributedString *)string asCommand:(IRCRemoteCommand)command toChannel:(IRCChannel *)channel withEncryption:(BOOL)encryptText
+{
+	[self sendText:string asCommand:command toChannel:channel withEncryption:encryptText replyToMessageIdentifier:nil];
+}
+
+- (void)sendText:(NSAttributedString *)string
+	   asCommand:(IRCRemoteCommand)command
+	   toChannel:(IRCChannel *)channel
+  withEncryption:(BOOL)encryptText
+replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
 {
 	NSParameterAssert(string != nil);
 	NSParameterAssert(channel != nil);
@@ -3207,6 +3245,19 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	NSParameterAssert(lineType != TVCLogLineTypeUndefined);
 
+	NSDictionary<NSString *, NSString *> *outgoingTags = nil;
+	NSString *effectiveReplyIdentifier = nil;
+
+	if (replyToMessageIdentifier.length > 0 &&
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags])
+	{
+		outgoingTags = IRCv3ReplyMessageTags(replyToMessageIdentifier);
+
+		if (outgoingTags != nil) {
+			effectiveReplyIdentifier = outgoingTags[@"+reply"];
+		}
+	}
+
 	NSArray *lines = string.splitIntoLines;
 
 	for (NSAttributedString *line in lines) {
@@ -3227,7 +3278,11 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 					 asType:lineType
 					command:commandToSend
 				 receivedAt:[NSDate date]
-				isEncrypted:wasEncrypted];
+				isEncrypted:wasEncrypted
+			  escapeMessage:YES
+		   referenceMessage:nil
+   replyToMessageIdentifier:effectiveReplyIdentifier
+			completionBlock:nil];
 			};
 
 			TLOEncryptionManagerInjectCallbackBlock injectionBlock = ^(NSString *encodedString) {
@@ -3235,6 +3290,18 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 				if (lineType == TVCLogLineTypeAction) {
 					sendMessage = [NSString stringWithFormat:@"%cACTION %@%c", 0x01, sendMessage, 0x01];
+				}
+
+				if (outgoingTags != nil) {
+					NSString *taggedLine = [IRCSendingMessage stringWithCommand:commandToSend
+																	  arguments:@[channel.name, sendMessage]
+																	messageTags:outgoingTags];
+
+					if (taggedLine.length > 0) {
+						[self sendLine:taggedLine];
+
+						return;
+					}
 				}
 
 				[self send:commandToSend, channel.name, sendMessage, nil];
@@ -3531,14 +3598,62 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 			break;
 		}
+		case IRCLocalCommandReply: // Command: REPLY
+		{
+			if (targetChannel == nil || [self supportsIRCv3RepliesAndReactionsForChannel:targetChannel] == NO) {
+				[self printDebugInformation:@"Replies require a channel or private conversation on a server supporting IRCv3 message-tags."];
+
+				break;
+			}
+
+			NSString *msgid = nil;
+			NSString *replyBody = nil;
+
+			if (IRCv3ParseReplySlashCommandArguments(stringIn.string, &msgid, &replyBody) == NO) {
+				[self printDebugInformation:@"Usage: /reply <msgid> <message>"];
+
+				break;
+			}
+
+			[self sendText:[NSAttributedString attributedStringWithString:replyBody]
+				 asCommand:IRCRemoteCommandPrivmsg
+				 toChannel:targetChannel
+			withEncryption:YES
+  replyToMessageIdentifier:msgid];
+
+			break;
+		}
+		case IRCLocalCommandReact: // Command: REACT
+		{
+			if (targetChannel == nil || [self supportsIRCv3RepliesAndReactionsForChannel:targetChannel] == NO) {
+				[self printDebugInformation:@"Reactions require a channel or private conversation on a server supporting IRCv3 message-tags."];
+
+				break;
+			}
+
+			NSString *msgid = nil;
+			NSString *reaction = nil;
+
+			if (IRCv3ParseReactSlashCommandArguments(stringIn.string, &msgid, &reaction) == NO) {
+				[self printDebugInformation:@"Usage: /react <msgid> <emoji>"];
+
+				break;
+			}
+
+			[self sendReaction:reaction toMessageIdentifier:msgid inChannel:targetChannel];
+
+			break;
+		}
 		case IRCLocalCommandClear: // Command: CLEAR
 		{
 			if (targetChannel) {
 				[self.messageDeduplicator clearTarget:targetChannel.name];
+				[self.reactionTracker clearTarget:targetChannel.name];
 
 				[mainWindow() clearContentsOfChannel:targetChannel];
 			} else {
 				[self.messageDeduplicator clearTarget:@"*"];
+				[self.reactionTracker resetAll];
 
 				[mainWindow() clearContentsOfClient:self];
 			}
@@ -5788,6 +5903,21 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 - (void)print:(NSString *)messageBody by:(nullable NSString *)nickname inChannel:(nullable IRCChannel *)channel asType:(TVCLogLineType)lineType command:(nullable NSString *)command receivedAt:(NSDate *)receivedAt isEncrypted:(BOOL)isEncrypted escapeMessage:(BOOL)escapeMessage referenceMessage:(nullable IRCMessage *)referenceMessage completionBlock:(nullable TVCLogControllerPrintOperationCompletionBlock)completionBlock
 {
+	[self print:messageBody
+			 by:nickname
+	  inChannel:channel
+		 asType:lineType
+		command:command
+	 receivedAt:receivedAt
+	isEncrypted:isEncrypted
+  escapeMessage:escapeMessage
+referenceMessage:referenceMessage
+replyToMessageIdentifier:referenceMessage.replyToMessageIdentifier
+completionBlock:completionBlock];
+}
+
+- (void)print:(NSString *)messageBody by:(nullable NSString *)nickname inChannel:(nullable IRCChannel *)channel asType:(TVCLogLineType)lineType command:(nullable NSString *)command receivedAt:(NSDate *)receivedAt isEncrypted:(BOOL)isEncrypted escapeMessage:(BOOL)escapeMessage referenceMessage:(nullable IRCMessage *)referenceMessage replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier completionBlock:(nullable TVCLogControllerPrintOperationCompletionBlock)completionBlock
+{
 	NSParameterAssert(messageBody != nil);
 	NSParameterAssert(command != nil || referenceMessage != nil);
 
@@ -5900,6 +6030,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	logLine.messageBody = messageBody;
 	logLine.messageIdentifier = referenceMessage.messageIdentifier;
+	logLine.replyToMessageIdentifier = (replyToMessageIdentifier.length > 0) ? replyToMessageIdentifier : referenceMessage.replyToMessageIdentifier;
 
 	/* Has the date changed */
 	TVCLogLine *lastLine = ((channel) ? channel.lastLine : self.lastLine);
@@ -6159,6 +6290,20 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.capabilityNegotiationIsPaused = NO;
 	[self.capabilityNegotiator reset];
 	[self.readMarkerTracker reset];
+	[self.reactionTracker resetAll];
+
+	BOOL clearedDrafts = NO;
+
+	@synchronized (self.pendingReplyDraftsByChannelId) {
+		clearedDrafts = (self.pendingReplyDraftsByChannelId.count > 0);
+		[self.pendingReplyDraftsByChannelId removeAllObjects];
+	}
+
+	if (clearedDrafts) {
+		[self _postReplyDraftDidChange];
+	}
+
+	[self _syncIRCv3InteractionStateForAllChannels];
 
 	@synchronized (self.capabilitiesPending) {
 		[self.capabilitiesPending removeAllObjects];
@@ -9041,6 +9186,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 {
 	if ([self isCapabilityEnabled:capability] == NO) {
 		self->_capabilities |= capability;
+
+		if (capability == ClientIRCv3SupportedCapabilityMessageTags) {
+			[self _syncIRCv3InteractionStateForAllChannels];
+		}
 	}
 }
 
@@ -9048,6 +9197,21 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 {
 	if ([self isCapabilityEnabled:capability]) {
 		self->_capabilities &= ~capability;
+
+		if (capability == ClientIRCv3SupportedCapabilityMessageTags) {
+			BOOL clearedDrafts = NO;
+
+			@synchronized (self.pendingReplyDraftsByChannelId) {
+				clearedDrafts = (self.pendingReplyDraftsByChannelId.count > 0);
+				[self.pendingReplyDraftsByChannelId removeAllObjects];
+			}
+
+			if (clearedDrafts) {
+				[self _postReplyDraftDidChange];
+			}
+
+			[self _syncIRCv3InteractionStateForAllChannels];
+		}
 	}
 }
 
@@ -9800,6 +9964,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	/* Manage properties */
 	self.isLoggedIn = YES;
 	[self.capabilityNegotiator markRegistrationCompleted];
+	[self _syncIRCv3InteractionStateForAllChannels];
 
 	self.supportInfo.serverAddress = m.senderHostmask;
 
@@ -14655,6 +14820,36 @@ present_error:
 
 - (void)receiveTagMessage:(IRCMessage *)message
 {
+	/* Handle IRCv3 +draft/react / +react reactions regardless of typing indicator preferences. */
+	IRCv3ReactionEvent *reactionEvent =
+	[IRCv3ReactionEvent eventWithTags:message.messageTags
+					   senderNickname:message.senderNickname];
+
+	if (reactionEvent != nil) {
+		NSString *rawTarget = [message paramAt:0];
+
+		if (rawTarget.length > 0) {
+			NSString *targetName = [self nicknameIsMyself:rawTarget] ? reactionEvent.senderNickname : rawTarget;
+
+			BOOL changed = [self.reactionTracker recordReaction:reactionEvent.reaction
+										   forMessageIdentifier:reactionEvent.messageIdentifier
+														 sender:reactionEvent.senderNickname
+													   inTarget:targetName];
+
+			if (changed) {
+				IRCChannel *channel = [self findChannel:targetName];
+
+				if (channel != nil) {
+					NSArray<NSDictionary<NSString *, id> *> *payload =
+						[self serializedReactionsForMessageIdentifier:reactionEvent.messageIdentifier inChannel:channel];
+
+					[channel.viewController updateReactions:payload
+									   forMessageIdentifier:reactionEvent.messageIdentifier];
+				}
+			}
+		}
+	}
+
 	if ([TPCPreferences displayTypingIndicators] == NO) {
 		return;
 	}
@@ -14774,8 +14969,175 @@ present_error:
 	[self _postTypingStateDidChange];
 }
 
+#pragma mark -
+#pragma mark IRCv3 Replies & Reactions
+
+- (void)_postReplyDraftDidChange
+{
+	XRPerformBlockAsynchronouslyOnMainQueue(^{
+		[RZNotificationCenter() postNotificationName:IRCClientReplyDraftDidChangeNotification object:self];
+	});
+}
+
+- (void)_syncIRCv3InteractionStateForAllChannels
+{
+	NSArray<IRCChannel *> *channels = self.channelList;
+
+	XRPerformBlockAsynchronouslyOnMainQueue(^{
+		for (IRCChannel *channel in channels) {
+			[channel.viewController syncIRCv3InteractionState];
+		}
+	});
+}
+
+- (BOOL)supportsIRCv3RepliesAndReactionsForChannel:(nullable IRCChannel *)channel
+{
+	if (channel == nil || channel.isUtility) {
+		return NO;
+	}
+
+	if (channel.isChannel == NO && channel.isPrivateMessage == NO) {
+		return NO;
+	}
+
+	return (self.isLoggedIn && [self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags]);
+}
+
+- (nullable IRCv3ReplyDraft *)pendingReplyDraftForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	NSString *channelId = channel.uniqueIdentifier;
+
+	if (channelId.length == 0) {
+		return nil;
+	}
+
+	@synchronized (self.pendingReplyDraftsByChannelId) {
+		return self.pendingReplyDraftsByChannelId[channelId];
+	}
+}
+
+- (void)setPendingReplyDraft:(nullable IRCv3ReplyDraft *)draft forChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	NSString *channelId = channel.uniqueIdentifier;
+
+	if (channelId.length == 0) {
+		return;
+	}
+
+	if (draft != nil && [self supportsIRCv3RepliesAndReactionsForChannel:channel] == NO) {
+		return;
+	}
+
+	@synchronized (self.pendingReplyDraftsByChannelId) {
+		if (draft != nil) {
+			self.pendingReplyDraftsByChannelId[channelId] = draft;
+		} else {
+			[self.pendingReplyDraftsByChannelId removeObjectForKey:channelId];
+		}
+	}
+
+	[self _postReplyDraftDidChange];
+}
+
+- (void)clearPendingReplyDraftForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	NSString *channelId = channel.uniqueIdentifier;
+
+	if (channelId.length == 0) {
+		return;
+	}
+
+	BOOL hadDraft = NO;
+
+	@synchronized (self.pendingReplyDraftsByChannelId) {
+		hadDraft = (self.pendingReplyDraftsByChannelId[channelId] != nil);
+
+		if (hadDraft) {
+			[self.pendingReplyDraftsByChannelId removeObjectForKey:channelId];
+		}
+	}
+
+	if (hadDraft) {
+		[self _postReplyDraftDidChange];
+	}
+}
+
+- (BOOL)sendReaction:(NSString *)reactionValue
+ toMessageIdentifier:(NSString *)messageIdentifier
+		   inChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(reactionValue != nil);
+	NSParameterAssert(messageIdentifier != nil);
+	NSParameterAssert(channel != nil);
+
+	if ([self supportsIRCv3RepliesAndReactionsForChannel:channel] == NO) {
+		return NO;
+	}
+
+	NSDictionary<NSString *, NSString *> *tags = IRCv3ReactionMessageTags(reactionValue, messageIdentifier);
+
+	if (tags == nil) {
+		return NO;
+	}
+
+	NSString *line = [IRCSendingMessage stringWithCommand:@"TAGMSG"
+												arguments:@[channel.name]
+											  messageTags:tags];
+
+	if (line.length == 0) {
+		return NO;
+	}
+
+	[self sendLine:line];
+
+	/* Optimistically update the local reaction pill immediately; if echo-message
+	 is enabled, IRCv3ReactionTracker deduplicates the echoed TAGMSG cleanly. */
+	NSString *localNick = self.userNickname;
+
+	if (localNick.length > 0) {
+		BOOL changed = [self.reactionTracker recordReaction:reactionValue
+									   forMessageIdentifier:messageIdentifier
+													 sender:localNick
+												   inTarget:channel.name];
+
+		if (changed) {
+			NSArray<NSDictionary<NSString *, id> *> *payload =
+				[self serializedReactionsForMessageIdentifier:messageIdentifier inChannel:channel];
+
+			[channel.viewController updateReactions:payload forMessageIdentifier:messageIdentifier];
+		}
+	}
+
+	return YES;
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)serializedReactionsForMessageIdentifier:(NSString *)messageIdentifier
+																		  inChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(messageIdentifier != nil);
+	NSParameterAssert(channel != nil);
+
+	return [self.reactionTracker serializedReactionsForMessageIdentifier:messageIdentifier
+																inTarget:channel.name
+														   localNickname:self.userNickname];
+}
+
+- (NSArray<NSString *> *)trackedReactionMessageIdentifiersInChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	return [self.reactionTracker trackedMessageIdentifiersInTarget:channel.name];
+}
+
 @end
 
 NSNotificationName const IRCClientTypingStateDidChangeNotification = @"IRCClientTypingStateDidChangeNotification";
+NSNotificationName const IRCClientReplyDraftDidChangeNotification = @"IRCClientReplyDraftDidChangeNotification";
 
 NS_ASSUME_NONNULL_END

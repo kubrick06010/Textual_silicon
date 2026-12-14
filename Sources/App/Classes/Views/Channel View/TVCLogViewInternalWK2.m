@@ -132,18 +132,24 @@ static TVCLogScriptEventSink *_sharedWebViewScriptSink = nil;
 		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"styleSettingsSetValue"];
 		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"topicBarDoubleClicked"];
 		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"finishedLayingOutView"];
+		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"beginReplyToMessage"];
+		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"sendReactionToMessage"];
+		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"promptReactionForMessage"];
+		[_sharedUserContentController addScriptMessageHandler:(id)_sharedWebViewScriptSink name:@"setContextMessage"];
 
-		if ([TPCPreferences siliconConversationEnhancements]) {
-			NSString *siliconScript = [self _t_siliconConversationEnhancementsScript];
+		NSString *siliconScript = [self _t_siliconConversationEnhancementsScript];
 
-			if (siliconScript.length > 0) {
-				WKUserScript *siliconUserScript =
-				[[WKUserScript alloc] initWithSource:siliconScript
-									   injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
-									forMainFrameOnly:YES];
+		if (siliconScript.length > 0) {
+			NSString *bootstrapPrefix = [NSString stringWithFormat:@"window.__siliconCodeCardsEnabled = %@;\n",
+				[TPCPreferences siliconConversationEnhancements] ? @"true" : @"false"];
+			NSString *fullScript = [bootstrapPrefix stringByAppendingString:siliconScript];
 
-				[_sharedUserContentController addUserScript:siliconUserScript];
-			}
+			WKUserScript *siliconUserScript =
+			[[WKUserScript alloc] initWithSource:fullScript
+								   injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+								forMainFrameOnly:YES];
+
+			[_sharedUserContentController addUserScript:siliconUserScript];
 		}
 
 		_sharedWebViewConfiguration.userContentController = _sharedUserContentController;

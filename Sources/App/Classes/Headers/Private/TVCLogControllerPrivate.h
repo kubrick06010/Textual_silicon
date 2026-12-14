@@ -105,6 +105,10 @@ TEXTUAL_EXTERN BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLin
 - (void)logViewWebViewKeyDown:(NSEvent *)e;
 - (void)logViewWebViewReceivedDropWithFile:(NSString *)filename;
 
+- (void)syncIRCv3InteractionState;
+- (void)updateReactions:(NSArray<NSDictionary<NSString *, id> *> *)reactions forMessageIdentifier:(NSString *)messageIdentifier;
+- (void)jumpToMessageIdentifier:(NSString *)messageIdentifier;
+
 - (nullable TVCLogLine *)lastLine;
 @end
 

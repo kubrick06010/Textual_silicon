@@ -88,6 +88,19 @@ Choose **Preferences > Style > General > Message presentation** to switch betwee
 
 Changing the presentation updates open conversations without reloading their history. Bundled styles support both modes. A custom style that replaces the message template may need to adopt the current default template tokens before `Chat` can reproduce the same grouping and alignment.
 
+## IRCv3 support
+
+Textual Silicon negotiates modern IRCv3 capabilities automatically when advertised by your server or bouncer (use `/caps` to inspect active capabilities for the current connection):
+
+- **Core messaging:** multiline `CAP LS 302`, dynamic `cap-notify`, spec-compliant `message-tags`, `msgid` deduplication, `server-time`, nested `batch`, `labeled-response`, and `standard-replies` (`FAIL` / `WARN` / `NOTE`).
+- **User identity and metadata:** `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot` (`BOT=` ISUPPORT and `@bot`), `extended-monitor`, and opt-in `echo-message` (disabled by default).
+- **History and read synchronization:** `draft/chathistory` (`/chathistory [limit | latest | before | after | around | between | targets] ...`) with desktop-notification suppression during history batches, and bidirectional `draft/read-marker` (`MARKREAD`) synchronization across devices.
+- **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message (or right-click it) to **Reply** or **React** without typing message IDs:
+  - Selecting **Reply** opens a reply bar above the message input showing the referenced author and snippet; press **Return** to send the reply with `@+reply=<msgid>`, click the bar to jump back to the original message, or press **Escape** / click **✕** to cancel. Pending replies are kept per channel.
+  - Selecting **React** (or clicking an existing reaction pill) sends an IRCv3 `TAGMSG` with `+draft/react` and `+reply` and updates compact reaction pills under the target message without adding noise to plain-text logs.
+  - Power users and scripts can also use `/reply <msgid> <message>` and `/react <msgid> <emoji>`.
+  - On legacy servers without `message-tags`, reply and reaction controls stay hidden automatically.
+
 ## Chat encryption
 
 When the optional advanced-encryption components are present, private conversations may expose Off-the-Record (OTR) actions. Verify fingerprints with the other participant through an independent channel before treating a conversation as authenticated. OTR does not make a public channel private and does not protect against a compromised endpoint.

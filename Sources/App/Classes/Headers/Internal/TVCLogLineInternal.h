@@ -52,6 +52,7 @@ NS_ASSUME_NONNULL_BEGIN
 	NSString *_command;
 	NSString *_messageBody;
 	NSString *_messageIdentifier;
+	NSString *_replyToMessageIdentifier;
 	NSString *_nickname;
 	NSString *_nicknameColorStyle;
 	TVCLogLineMemberType _memberType;

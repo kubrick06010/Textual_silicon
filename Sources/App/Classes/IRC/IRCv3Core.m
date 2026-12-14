@@ -1920,4 +1920,590 @@ static NSTimeInterval const IRCv3ReadMarkerTimestampEpsilon = 0.0005;
 
 @end
 
+#pragma mark - IRCv3 Replies (+reply) & Reactions (+draft/react)
+
+static NSUInteger const IRCv3MaximumMessageIdentifierLength = 256;
+static NSUInteger const IRCv3MaximumReactionUTF16Length = 32;
+static NSUInteger const IRCv3MaximumReactionUTF8Bytes = 64;
+static NSUInteger const IRCv3MaximumReplyPreviewLength = 140;
+static NSUInteger const IRCv3MaximumReactionsPerMessage = 32;
+static NSUInteger const IRCv3MaximumSendersPerReaction = 100;
+
+NSUInteger const IRCv3ReactionTrackerDefaultCapacityPerTarget = 256;
+
+BOOL IRCv3IsValidMessageIdentifier(NSString * _Nullable messageIdentifier)
+{
+	if (messageIdentifier.length == 0 || messageIdentifier.length > IRCv3MaximumMessageIdentifierLength) {
+		return NO;
+	}
+
+	NSUInteger length = messageIdentifier.length;
+
+	for (NSUInteger i = 0; i < length; i++) {
+		unichar ch = [messageIdentifier characterAtIndex:i];
+
+		if (ch <= 0x20 || ch == 0x7F || ch == ';') {
+			return NO;
+		}
+	}
+
+	return YES;
+}
+
+BOOL IRCv3IsValidReactionValue(NSString * _Nullable reactionValue)
+{
+	if (reactionValue.length == 0 || reactionValue.length > IRCv3MaximumReactionUTF16Length) {
+		return NO;
+	}
+
+	if ([reactionValue lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > IRCv3MaximumReactionUTF8Bytes) {
+		return NO;
+	}
+
+	if ([reactionValue rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) {
+		return NO;
+	}
+
+	NSUInteger length = reactionValue.length;
+
+	for (NSUInteger i = 0; i < length; i++) {
+		unichar ch = [reactionValue characterAtIndex:i];
+
+		/* Reject C0/C1 control chars, ASCII space, tag delimiter ';', HTML angle
+		 brackets, Unicode line/paragraph separators, and bidi override chars,
+		 while permitting Unicode format joiners like U+200D (ZWJ) used by emojis. */
+		if (ch <= 0x20 ||
+			(ch >= 0x7F && ch <= 0x9F) ||
+			ch == ';' ||
+			ch == '<' ||
+			ch == '>' ||
+			ch == 0x2028 ||
+			ch == 0x2029 ||
+			(ch >= 0x202A && ch <= 0x202E) ||
+			(ch >= 0x2066 && ch <= 0x2069))
+		{
+			return NO;
+		}
+	}
+
+	return YES;
+}
+
+NSString * _Nullable IRCv3ReplyMessageIdentifierFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags)
+{
+	if (tags.count == 0) {
+		return nil;
+	}
+
+	NSString *candidate = tags[@"+reply"];
+
+	if (IRCv3IsValidMessageIdentifier(candidate)) {
+		return [candidate copy];
+	}
+
+	candidate = tags[@"+draft/reply"];
+
+	if (IRCv3IsValidMessageIdentifier(candidate)) {
+		return [candidate copy];
+	}
+
+	return nil;
+}
+
+NSString * _Nullable IRCv3ReactionValueFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags)
+{
+	if (tags.count == 0) {
+		return nil;
+	}
+
+	NSString *candidate = tags[@"+draft/react"];
+
+	if (IRCv3IsValidReactionValue(candidate)) {
+		return [candidate copy];
+	}
+
+	candidate = tags[@"+react"];
+
+	if (IRCv3IsValidReactionValue(candidate)) {
+		return [candidate copy];
+	}
+
+	return nil;
+}
+
+NSDictionary<NSString *, NSString *> * _Nullable IRCv3ReplyMessageTags(NSString * _Nullable replyToMessageIdentifier)
+{
+	if (IRCv3IsValidMessageIdentifier(replyToMessageIdentifier) == NO) {
+		return nil;
+	}
+
+	return @{
+		@"+reply" : [replyToMessageIdentifier copy]
+	};
+}
+
+NSDictionary<NSString *, NSString *> * _Nullable IRCv3ReactionMessageTags(NSString * _Nullable reactionValue,
+																		  NSString * _Nullable replyToMessageIdentifier)
+{
+	if (IRCv3IsValidReactionValue(reactionValue) == NO ||
+		IRCv3IsValidMessageIdentifier(replyToMessageIdentifier) == NO)
+	{
+		return nil;
+	}
+
+	return @{
+		@"+draft/react" : [reactionValue copy],
+		@"+reply" : [replyToMessageIdentifier copy]
+	};
+}
+
+BOOL IRCv3ParseReplySlashCommandArguments(NSString * _Nullable arguments,
+										  NSString * _Nullable * _Nullable outMessageIdentifier,
+										  NSString * _Nullable * _Nullable outMessageText)
+{
+	if (outMessageIdentifier != NULL) {
+		*outMessageIdentifier = nil;
+	}
+
+	if (outMessageText != NULL) {
+		*outMessageText = nil;
+	}
+
+	if (arguments.length == 0) {
+		return NO;
+	}
+
+	NSString *trimmed = [arguments stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if (trimmed.length == 0) {
+		return NO;
+	}
+
+	NSRange sepRange = [trimmed rangeOfCharacterFromSet:[NSCharacterSet whitespaceCharacterSet]];
+
+	if (sepRange.location == NSNotFound) {
+		return NO;
+	}
+
+	NSString *msgid = [trimmed substringToIndex:sepRange.location];
+	NSString *body = [[trimmed substringFromIndex:NSMaxRange(sepRange)]
+		stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+
+	if (IRCv3IsValidMessageIdentifier(msgid) == NO || body.length == 0) {
+		return NO;
+	}
+
+	if (outMessageIdentifier != NULL) {
+		*outMessageIdentifier = msgid;
+	}
+
+	if (outMessageText != NULL) {
+		*outMessageText = body;
+	}
+
+	return YES;
+}
+
+BOOL IRCv3ParseReactSlashCommandArguments(NSString * _Nullable arguments,
+										  NSString * _Nullable * _Nullable outMessageIdentifier,
+										  NSString * _Nullable * _Nullable outReactionValue)
+{
+	if (outMessageIdentifier != NULL) {
+		*outMessageIdentifier = nil;
+	}
+
+	if (outReactionValue != NULL) {
+		*outReactionValue = nil;
+	}
+
+	if (arguments.length == 0) {
+		return NO;
+	}
+
+	NSString *trimmed = [arguments stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if (trimmed.length == 0) {
+		return NO;
+	}
+
+	NSArray<NSString *> *rawParts = [trimmed componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+	NSMutableArray<NSString *> *tokens = [NSMutableArray arrayWithCapacity:2];
+
+	for (NSString *part in rawParts) {
+		if (part.length > 0) {
+			[tokens addObject:part];
+		}
+	}
+
+	if (tokens.count != 2) {
+		return NO;
+	}
+
+	NSString *msgid = tokens[0];
+	NSString *reaction = tokens[1];
+
+	if (IRCv3IsValidMessageIdentifier(msgid) == NO || IRCv3IsValidReactionValue(reaction) == NO) {
+		return NO;
+	}
+
+	if (outMessageIdentifier != NULL) {
+		*outMessageIdentifier = msgid;
+	}
+
+	if (outReactionValue != NULL) {
+		*outReactionValue = reaction;
+	}
+
+	return YES;
+}
+
+static NSString * _Nullable IRCv3SanitizeSingleLineSnippet(NSString * _Nullable rawText, NSUInteger maxLength)
+{
+	if (rawText.length == 0) {
+		return nil;
+	}
+
+	NSArray<NSString *> *parts = [rawText componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	NSMutableArray<NSString *> *nonEmpty = [NSMutableArray arrayWithCapacity:parts.count];
+
+	for (NSString *part in parts) {
+		if (part.length > 0) {
+			[nonEmpty addObject:part];
+		}
+	}
+
+	if (nonEmpty.count == 0) {
+		return nil;
+	}
+
+	NSString *collapsed = [nonEmpty componentsJoinedByString:@" "];
+
+	if (maxLength > 1 && collapsed.length > maxLength) {
+		NSRange safeRange = [collapsed rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, maxLength - 1)];
+		NSUInteger cutEnd = NSMaxRange(safeRange);
+
+		if (cutEnd >= collapsed.length) {
+			return collapsed;
+		}
+
+		NSString *prefix = [[collapsed substringToIndex:cutEnd]
+			stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+
+		return [prefix stringByAppendingString:@"\u2026"];
+	}
+
+	return collapsed;
+}
+
+@implementation IRCv3ReplyDraft
+
++ (nullable instancetype)draftWithMessageIdentifier:(NSString *)messageIdentifier
+									 senderNickname:(nullable NSString *)senderNickname
+									 messagePreview:(nullable NSString *)messagePreview
+{
+	if (IRCv3IsValidMessageIdentifier(messageIdentifier) == NO) {
+		return nil;
+	}
+
+	IRCv3ReplyDraft *draft = [IRCv3ReplyDraft new];
+	draft->_messageIdentifier = [messageIdentifier copy];
+	draft->_senderNickname = IRCv3SanitizeSingleLineSnippet(senderNickname, 64);
+	draft->_messagePreview = IRCv3SanitizeSingleLineSnippet(messagePreview, IRCv3MaximumReplyPreviewLength);
+
+	return draft;
+}
+
+@end
+
+@implementation IRCv3ReactionEvent
+
++ (nullable instancetype)eventWithTags:(nullable NSDictionary<NSString *, NSString *> *)tags
+						senderNickname:(nullable NSString *)senderNickname
+{
+	if (tags.count == 0 || senderNickname.length == 0) {
+		return nil;
+	}
+
+	NSString *msgid = IRCv3ReplyMessageIdentifierFromTags(tags);
+	NSString *reaction = IRCv3ReactionValueFromTags(tags);
+
+	if (msgid == nil || reaction == nil) {
+		return nil;
+	}
+
+	IRCv3ReactionEvent *event = [IRCv3ReactionEvent new];
+	event->_messageIdentifier = msgid;
+	event->_reaction = reaction;
+	event->_senderNickname = [senderNickname copy];
+
+	return event;
+}
+
+@end
+
+@implementation IRCv3ReactionSummary
+
+- (instancetype)initWithReaction:(NSString *)reaction senders:(NSArray<NSString *> *)senders
+{
+	if ((self = [super init])) {
+		_reaction = [reaction copy];
+		_senders = [senders copy];
+	}
+
+	return self;
+}
+
+- (NSUInteger)count
+{
+	return self.senders.count;
+}
+
+- (BOOL)containsSenderNickname:(nullable NSString *)nickname
+{
+	if (nickname.length == 0) {
+		return NO;
+	}
+
+	NSString *needle = nickname.lowercaseString;
+
+	for (NSString *sender in self.senders) {
+		if ([sender.lowercaseString isEqualToString:needle]) {
+			return YES;
+		}
+	}
+
+	return NO;
+}
+
+- (NSDictionary<NSString *, id> *)dictionaryRepresentationWithLocalNickname:(nullable NSString *)localNickname
+{
+	return @{
+		@"emoji" : self.reaction,
+		@"count" : @(self.senders.count),
+		@"users" : self.senders,
+		@"mine" : @([self containsSenderNickname:localNickname])
+	};
+}
+
+@end
+
+@interface _IRCv3MessageReactionsBucket : NSObject
+@property (nonatomic, strong) NSMutableArray<NSString *> *reactionOrder;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *sendersByReaction;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *senderKeysByReaction;
+@end
+
+@implementation _IRCv3MessageReactionsBucket
+
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		_reactionOrder = [NSMutableArray array];
+		_sendersByReaction = [NSMutableDictionary dictionary];
+		_senderKeysByReaction = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+@end
+
+@interface _IRCv3TargetReactionsStore : NSObject
+@property (nonatomic, strong) NSMutableArray<NSString *> *messageOrder;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, _IRCv3MessageReactionsBucket *> *bucketsByMessageId;
+@end
+
+@implementation _IRCv3TargetReactionsStore
+
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		_messageOrder = [NSMutableArray array];
+		_bucketsByMessageId = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+@end
+
+@interface IRCv3ReactionTracker ()
+@property (nonatomic, assign, readwrite) NSUInteger capacityPerTarget;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, _IRCv3TargetReactionsStore *> *storesByTarget;
+@end
+
+@implementation IRCv3ReactionTracker
+
+- (instancetype)init
+{
+	return [self initWithCapacityPerTarget:IRCv3ReactionTrackerDefaultCapacityPerTarget];
+}
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacityPerTarget
+{
+	if ((self = [super init])) {
+		_capacityPerTarget = (capacityPerTarget > 0) ? capacityPerTarget : IRCv3ReactionTrackerDefaultCapacityPerTarget;
+		_storesByTarget = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+- (BOOL)recordReaction:(NSString *)reaction
+  forMessageIdentifier:(NSString *)messageIdentifier
+				sender:(NSString *)senderNickname
+			  inTarget:(NSString *)targetName
+{
+	if (IRCv3IsValidReactionValue(reaction) == NO ||
+		IRCv3IsValidMessageIdentifier(messageIdentifier) == NO ||
+		senderNickname.length == 0 ||
+		targetName.length == 0)
+	{
+		return NO;
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+	NSString *senderKey = senderNickname.lowercaseString;
+
+	@synchronized (self) {
+		_IRCv3TargetReactionsStore *store = self.storesByTarget[targetKey];
+
+		if (store == nil) {
+			store = [_IRCv3TargetReactionsStore new];
+			self.storesByTarget[targetKey] = store;
+		}
+
+		_IRCv3MessageReactionsBucket *bucket = store.bucketsByMessageId[messageIdentifier];
+
+		if (bucket == nil) {
+			while (store.messageOrder.count >= self.capacityPerTarget) {
+				NSString *oldestId = store.messageOrder.firstObject;
+
+				[store.messageOrder removeObjectAtIndex:0];
+
+				if (oldestId != nil) {
+					[store.bucketsByMessageId removeObjectForKey:oldestId];
+				}
+			}
+
+			bucket = [_IRCv3MessageReactionsBucket new];
+			store.bucketsByMessageId[messageIdentifier] = bucket;
+			[store.messageOrder addObject:messageIdentifier];
+		}
+
+		NSMutableArray<NSString *> *senders = bucket.sendersByReaction[reaction];
+		NSMutableSet<NSString *> *senderKeys = bucket.senderKeysByReaction[reaction];
+
+		if (senders == nil) {
+			if (bucket.reactionOrder.count >= IRCv3MaximumReactionsPerMessage) {
+				return NO;
+			}
+
+			senders = [NSMutableArray array];
+			senderKeys = [NSMutableSet set];
+
+			[bucket.reactionOrder addObject:reaction];
+			bucket.sendersByReaction[reaction] = senders;
+			bucket.senderKeysByReaction[reaction] = senderKeys;
+		}
+
+		if ([senderKeys containsObject:senderKey]) {
+			return NO;
+		}
+
+		if (senders.count >= IRCv3MaximumSendersPerReaction) {
+			return NO;
+		}
+
+		[senderKeys addObject:senderKey];
+		[senders addObject:[senderNickname copy]];
+
+		return YES;
+	}
+}
+
+- (NSArray<IRCv3ReactionSummary *> *)reactionsForMessageIdentifier:(NSString *)messageIdentifier
+														  inTarget:(NSString *)targetName
+{
+	if (messageIdentifier.length == 0 || targetName.length == 0) {
+		return @[];
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+
+	@synchronized (self) {
+		_IRCv3TargetReactionsStore *store = self.storesByTarget[targetKey];
+		_IRCv3MessageReactionsBucket *bucket = store.bucketsByMessageId[messageIdentifier];
+
+		if (bucket == nil || bucket.reactionOrder.count == 0) {
+			return @[];
+		}
+
+		NSMutableArray<IRCv3ReactionSummary *> *results = [NSMutableArray arrayWithCapacity:bucket.reactionOrder.count];
+
+		for (NSString *reaction in bucket.reactionOrder) {
+			NSArray<NSString *> *senders = bucket.sendersByReaction[reaction];
+
+			if (senders.count > 0) {
+				IRCv3ReactionSummary *summary = [[IRCv3ReactionSummary alloc] initWithReaction:reaction senders:senders];
+				[results addObject:summary];
+			}
+		}
+
+		return [results copy];
+	}
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)serializedReactionsForMessageIdentifier:(NSString *)messageIdentifier
+																			inTarget:(NSString *)targetName
+																	   localNickname:(nullable NSString *)localNickname
+{
+	NSArray<IRCv3ReactionSummary *> *summaries = [self reactionsForMessageIdentifier:messageIdentifier inTarget:targetName];
+
+	if (summaries.count == 0) {
+		return @[];
+	}
+
+	NSMutableArray<NSDictionary<NSString *, id> *> *payload = [NSMutableArray arrayWithCapacity:summaries.count];
+
+	for (IRCv3ReactionSummary *summary in summaries) {
+		[payload addObject:[summary dictionaryRepresentationWithLocalNickname:localNickname]];
+	}
+
+	return [payload copy];
+}
+
+- (NSArray<NSString *> *)trackedMessageIdentifiersInTarget:(NSString *)targetName
+{
+	if (targetName.length == 0) {
+		return @[];
+	}
+
+	@synchronized (self) {
+		_IRCv3TargetReactionsStore *store = self.storesByTarget[targetName.lowercaseString];
+
+		return (store != nil) ? [store.messageOrder copy] : @[];
+	}
+}
+
+- (void)clearTarget:(NSString *)targetName
+{
+	if (targetName.length == 0) {
+		return;
+	}
+
+	@synchronized (self) {
+		[self.storesByTarget removeObjectForKey:targetName.lowercaseString];
+	}
+}
+
+- (void)resetAll
+{
+	@synchronized (self) {
+		[self.storesByTarget removeAllObjects];
+	}
+}
+
+@end
+
 NS_ASSUME_NONNULL_END

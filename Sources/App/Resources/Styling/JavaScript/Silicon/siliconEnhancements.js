@@ -1,22 +1,29 @@
-/* Textual Silicon — Conversation enhancements (theme-agnostic)
+/* Textual Silicon — Conversation enhancements & IRCv3 interactive UI (theme-agnostic)
  *
  * Injected into every channel WebView as a WKUserScript (see
- * TVCLogViewInternalWK2.m), gated by the "Silicon Conversation Enhancements"
- * user default. It enhances the rendered conversation of ANY active style
- * without replacing the style, overriding its scripts.js, or touching the
- * IRC protocol, logs or persistence.
+ * TVCLogViewInternalWK2.m). It enhances the rendered conversation of ANY active
+ * style without replacing the style, overriding its scripts.js, or touching
+ * plain-text logs or persistence:
  *
- * Increment 1 — "code cards": backtick-delimited code in a message
- * (inline `like this` and fenced ```like this```) is rendered as a monospace
- * chip/block. Detection runs on the already-rendered DOM and only ever wraps
- * plain text nodes, so links, colors and mIRC formatting are preserved.
+ * 1. Backtick code cards (gated by window.__siliconCodeCardsEnabled /
+ *    "Silicon Conversation Enhancements"): inline `code` and fenced ```code```.
+ * 2. IRCv3 +reply & +react UI (gated per-connection by SiliconIRCv3.setEnabled
+ *    when the server negotiates message-tags):
+ *    - Clickable reply reference chips on lines with data-reply-to
+ *    - Live reaction pills with tooltips and 1-click reaction forwarding
+ *    - Subtle hover toolbar (Reply + Quick Emoji picker) on lines with data-msgid
+ *    - Right-click context metadata for the native macOS NSMenu
  *
- * The transform core (splitByBacktickCode / processMessageElement) is exported
- * for headless unit testing under Node; the browser bootstrap is skipped there.
+ * Pure helpers are exported for headless unit testing under Node; browser
+ * bootstrap is skipped there.
  */
 
 (function () {
 	"use strict";
+
+	var QUICK_REACTIONS = ["\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uDC40", "\uD83C\uDF89", "\uD83D\uDE80", "\uD83D\uDD25", "\u2705"];
+	var MAX_SNIPPET_LENGTH = 140;
+	var MAX_CACHED_REACTION_MESSAGES = 512;
 
 	/* --- Pure core: split a string into plain/code segments ------------- */
 
@@ -116,11 +123,131 @@
 		return segments;
 	}
 
-	/* --- DOM transform -------------------------------------------------- */
+	/* --- Pure helpers: message metadata & reply/reaction DOM ------------ */
+
+	function normalizeSnippet(text, maxLength) {
+		if (typeof text !== "string") {
+			return "";
+		}
+
+		var collapsed = text.replace(/\s+/g, " ").trim();
+
+		if (maxLength && collapsed.length > maxLength) {
+			return collapsed.slice(0, maxLength - 1).trim() + "\u2026";
+		}
+
+		return collapsed;
+	}
+
+	function elementHasClass(el, className) {
+		if (el == null) {
+			return false;
+		}
+
+		if (el.classList && el.classList.contains) {
+			return el.classList.contains(className);
+		}
+
+		var cls = (typeof el.className === "string") ? el.className : "";
+		return (" " + cls + " ").indexOf(" " + className + " ") !== -1;
+	}
+
+	function collectVisibleMessageText(container) {
+		if (container == null) {
+			return "";
+		}
+
+		var parts = [];
+
+		(function walk(node) {
+			for (var child = node.firstChild; child; child = child.nextSibling) {
+				if (child.nodeType === 3) {
+					var val = (child.nodeValue != null) ? child.nodeValue : child.textContent;
+					if (val) {
+						parts.push(val);
+					}
+				} else if (child.nodeType === 1) {
+					if (elementHasClass(child, "senderContainer") ||
+						elementHasClass(child, "silicon-reply-ref") ||
+						elementHasClass(child, "silicon-reactions") ||
+						elementHasClass(child, "silicon-hover-actions") ||
+						elementHasClass(child, "inlineMediaContainer"))
+					{
+						continue;
+					}
+
+					walk(child);
+				}
+			}
+		})(container);
+
+		return parts.join("");
+	}
+
+	function getMessageBodyContainer(lineElement) {
+		if (lineElement == null || lineElement.querySelector == null) {
+			return null;
+		}
+
+		return lineElement.querySelector(".innerMessage") || lineElement.querySelector(".message");
+	}
+
+	function extractLineMetadata(lineElement) {
+		if (lineElement == null || lineElement.getAttribute == null) {
+			return null;
+		}
+
+		var msgId = lineElement.getAttribute("data-msgid");
+
+		if (!msgId) {
+			return null;
+		}
+
+		var nickname = "";
+		var senderEl = lineElement.querySelector ? lineElement.querySelector(".sender") : null;
+
+		if (senderEl) {
+			nickname = (senderEl.getAttribute && senderEl.getAttribute("data-nickname")) || "";
+
+			if (!nickname) {
+				var chatNick = senderEl.querySelector ? senderEl.querySelector(".chatNickname") : null;
+				nickname = (chatNick && chatNick.textContent) ? chatNick.textContent : (senderEl.textContent || "");
+			}
+
+			nickname = normalizeSnippet(nickname, 64);
+		}
+
+		var body = getMessageBodyContainer(lineElement);
+		var preview = normalizeSnippet(collectVisibleMessageText(body), MAX_SNIPPET_LENGTH);
+
+		return {
+			messageId: msgId,
+			nickname: nickname,
+			preview: preview
+		};
+	}
+
+	function findLineByMessageId(messageId, root) {
+		if (!messageId || root == null || root.querySelectorAll == null) {
+			return null;
+		}
+
+		var candidates = root.querySelectorAll("div.line[data-msgid]");
+
+		for (var i = 0; i < candidates.length; i++) {
+			if (candidates[i].getAttribute && candidates[i].getAttribute("data-msgid") === messageId) {
+				return candidates[i];
+			}
+		}
+
+		return null;
+	}
+
+	/* --- DOM transform: code cards -------------------------------------- */
 
 	/* Wrap backtick-delimited code inside a rendered message element.
-	 * Only descends into plain containers, never into <a> links or an
-	 * existing <code> element, so rendered links/effects stay intact. */
+	 * Only descends into plain containers, never into <a> links, existing
+	 * <code> elements, or Silicon IRCv3 widgets. */
 	function processMessageElement(messageElement, doc) {
 		if (messageElement == null || doc == null) {
 			return;
@@ -135,7 +262,15 @@
 				} else if (child.nodeType === 1) {
 					var tag = (child.tagName || child.nodeName || "").toLowerCase();
 
-					if (tag === "a" || tag === "code") {
+					if (tag === "a" || tag === "code" || tag === "button" || tag === "input") {
+						continue;
+					}
+
+					if (elementHasClass(child, "silicon-reply-ref") ||
+						elementHasClass(child, "silicon-reactions") ||
+						elementHasClass(child, "silicon-hover-actions") ||
+						elementHasClass(child, "senderContainer"))
+					{
 						continue;
 					}
 
@@ -180,8 +315,207 @@
 		});
 	}
 
+	/* --- DOM transform: IRCv3 reply chips & reaction pills -------------- */
+
+	function populateReplyChip(chipElement, targetMeta, doc) {
+		while (chipElement.firstChild) {
+			chipElement.removeChild(chipElement.firstChild);
+		}
+
+		var icon = doc.createElement("span");
+		icon.className = "silicon-reply-icon";
+		icon.appendChild(doc.createTextNode("\u21A9"));
+		chipElement.appendChild(icon);
+
+		if (targetMeta && targetMeta.nickname) {
+			var author = doc.createElement("span");
+			author.className = "silicon-reply-author";
+			author.appendChild(doc.createTextNode(targetMeta.nickname));
+			chipElement.appendChild(author);
+		}
+
+		var snippet = doc.createElement("span");
+		snippet.className = "silicon-reply-snippet";
+
+		if (targetMeta && targetMeta.preview) {
+			snippet.appendChild(doc.createTextNode(targetMeta.preview));
+			chipElement.setAttribute("data-resolved", "1");
+		} else {
+			snippet.appendChild(doc.createTextNode("Replying to message"));
+			chipElement.setAttribute("data-resolved", "0");
+		}
+
+		chipElement.appendChild(snippet);
+	}
+
+	function attachReplyChipIfNeeded(lineElement, root, doc, onJump) {
+		if (lineElement == null || lineElement.getAttribute == null || doc == null) {
+			return;
+		}
+
+		if (lineElement.getAttribute("data-silicon-reply") === "1") {
+			return;
+		}
+
+		var replyToId = lineElement.getAttribute("data-reply-to");
+
+		if (!replyToId) {
+			return;
+		}
+
+		var body = getMessageBodyContainer(lineElement);
+
+		if (body == null) {
+			return;
+		}
+
+		var targetLine = findLineByMessageId(replyToId, root);
+		var targetMeta = targetLine ? extractLineMetadata(targetLine) : null;
+
+		var chip = doc.createElement("span");
+		chip.className = "silicon-reply-ref";
+		chip.setAttribute("role", "button");
+		chip.setAttribute("tabindex", "0");
+		chip.setAttribute("data-reply-target", replyToId);
+		chip.setAttribute("title", "Jump to referenced message");
+
+		populateReplyChip(chip, targetMeta, doc);
+
+		if (typeof onJump === "function" && chip.addEventListener) {
+			chip.addEventListener("click", function (ev) {
+				if (ev && ev.stopPropagation) {
+					ev.stopPropagation();
+				}
+				onJump(replyToId);
+			});
+			chip.addEventListener("keydown", function (ev) {
+				if (ev && (ev.key === "Enter" || ev.key === " ")) {
+					ev.preventDefault();
+					onJump(replyToId);
+				}
+			});
+		}
+
+		if (body.firstChild) {
+			body.insertBefore(chip, body.firstChild);
+		} else {
+			body.appendChild(chip);
+		}
+
+		lineElement.setAttribute("data-silicon-reply", "1");
+	}
+
+	function renderReactionsOnLine(lineElement, reactions, doc, onReact, onOpenPicker) {
+		if (lineElement == null || doc == null) {
+			return;
+		}
+
+		var body = getMessageBodyContainer(lineElement);
+
+		if (body == null) {
+			return;
+		}
+
+		var existing = body.querySelector ? body.querySelector(".silicon-reactions") : null;
+
+		if (!Array.isArray(reactions) || reactions.length === 0) {
+			if (existing && existing.parentNode) {
+				existing.parentNode.removeChild(existing);
+			}
+			return;
+		}
+
+		var container = existing;
+
+		if (container == null) {
+			container = doc.createElement("span");
+			container.className = "silicon-reactions";
+
+			var mediaContainer = body.querySelector ? body.querySelector(".inlineMediaContainer") : null;
+
+			if (mediaContainer && mediaContainer.parentNode === body) {
+				body.insertBefore(container, mediaContainer);
+			} else {
+				body.appendChild(container);
+			}
+		} else {
+			while (container.firstChild) {
+				container.removeChild(container.firstChild);
+			}
+		}
+
+		var msgId = lineElement.getAttribute ? lineElement.getAttribute("data-msgid") : "";
+
+		reactions.forEach(function (entry) {
+			if (entry == null || typeof entry.emoji !== "string" || entry.emoji.length === 0) {
+				return;
+			}
+
+			var count = (typeof entry.count === "number" && entry.count > 0) ? entry.count : 1;
+			var users = Array.isArray(entry.users) ? entry.users : [];
+			var mine = entry.mine === true;
+
+			var pill = doc.createElement("button");
+			pill.type = "button";
+			pill.className = "silicon-react-pill" + (mine ? " silicon-react-mine" : "");
+
+			if (users.length > 0) {
+				pill.setAttribute("title", users.join(", "));
+			}
+
+			var emojiSpan = doc.createElement("span");
+			emojiSpan.className = "silicon-react-emoji";
+			emojiSpan.appendChild(doc.createTextNode(entry.emoji));
+
+			var countSpan = doc.createElement("span");
+			countSpan.className = "silicon-react-count";
+			countSpan.appendChild(doc.createTextNode(String(count)));
+
+			pill.appendChild(emojiSpan);
+			pill.appendChild(countSpan);
+
+			if (typeof onReact === "function" && pill.addEventListener && msgId) {
+				pill.addEventListener("click", function (ev) {
+					if (ev && ev.stopPropagation) {
+						ev.stopPropagation();
+					}
+					onReact(msgId, entry.emoji);
+				});
+			}
+
+			container.appendChild(pill);
+		});
+
+		if (typeof onOpenPicker === "function" && msgId) {
+			var addBtn = doc.createElement("button");
+			addBtn.type = "button";
+			addBtn.className = "silicon-react-pill silicon-react-add";
+			addBtn.setAttribute("title", "Add reaction");
+			addBtn.appendChild(doc.createTextNode("+"));
+
+			if (addBtn.addEventListener) {
+				addBtn.addEventListener("click", function (ev) {
+					if (ev && ev.stopPropagation) {
+						ev.stopPropagation();
+					}
+					onOpenPicker(lineElement);
+				});
+			}
+
+			container.appendChild(addBtn);
+		}
+	}
+
 	/* Line types that carry user-authored conversation content. */
 	var ENHANCED_LINE_TYPES = { privmsg: true, action: true, notice: true };
+
+	function isCodeCardsEnabled() {
+		if (typeof window !== "undefined" && window.__siliconCodeCardsEnabled === false) {
+			return false;
+		}
+
+		return true;
+	}
 
 	function processLineElement(lineElement, doc) {
 		if (lineElement == null || lineElement.getAttribute == null) {
@@ -199,14 +533,12 @@
 			return;
 		}
 
-		var body = null;
+		if (isCodeCardsEnabled()) {
+			var body = getMessageBodyContainer(lineElement);
 
-		if (lineElement.querySelector) {
-			body = lineElement.querySelector(".innerMessage") || lineElement.querySelector(".message");
-		}
-
-		if (body) {
-			processMessageElement(body, doc);
+			if (body) {
+				processMessageElement(body, doc);
+			}
 		}
 
 		lineElement.setAttribute("data-silicon-cc", "1");
@@ -218,7 +550,12 @@
 		module.exports = {
 			splitByBacktickCode: splitByBacktickCode,
 			processMessageElement: processMessageElement,
-			processLineElement: processLineElement
+			processLineElement: processLineElement,
+			normalizeSnippet: normalizeSnippet,
+			extractLineMetadata: extractLineMetadata,
+			findLineByMessageId: findLineByMessageId,
+			attachReplyChipIfNeeded: attachReplyChipIfNeeded,
+			renderReactionsOnLine: renderReactionsOnLine
 		};
 	}
 
@@ -249,8 +586,415 @@
 			"body[data-appearance=\"dark\"] .silicon-code {",
 			"  background-color: rgba(255, 255, 255, 0.08);",
 			"  border-color: rgba(255, 255, 255, 0.16);",
+			"}",
+			/* IRCv3 reply reference chip */
+			".silicon-reply-ref {",
+			"  display: flex;",
+			"  align-items: center;",
+			"  gap: 5px;",
+			"  width: fit-content;",
+			"  max-width: 92%;",
+			"  margin: 0 0 3px 0;",
+			"  padding: 2px 8px 2px 6px;",
+			"  border-left: 2.5px solid rgba(56, 132, 255, 0.72);",
+			"  border-radius: 0 5px 5px 0;",
+			"  background-color: rgba(127, 127, 127, 0.10);",
+			"  font-size: 0.86em;",
+			"  line-height: 1.35;",
+			"  opacity: 0.82;",
+			"  cursor: pointer;",
+			"  user-select: none;",
+			"  -webkit-user-select: none;",
+			"}",
+			".silicon-reply-ref:hover {",
+			"  opacity: 1;",
+			"  background-color: rgba(56, 132, 255, 0.16);",
+			"}",
+			".silicon-reply-icon {",
+			"  color: #4b8ff7;",
+			"  flex-shrink: 0;",
+			"}",
+			".silicon-reply-author {",
+			"  font-weight: 600;",
+			"  flex-shrink: 0;",
+			"}",
+			".silicon-reply-snippet {",
+			"  white-space: nowrap;",
+			"  overflow: hidden;",
+			"  text-overflow: ellipsis;",
+			"}",
+			/* Flash highlight when jumping to referenced message */
+			"@keyframes silicon-reply-flash-anim {",
+			"  0% { background-color: rgba(56, 132, 255, 0.28); }",
+			"  100% { background-color: transparent; }",
+			"}",
+			"div.line.silicon-reply-flash {",
+			"  animation: silicon-reply-flash-anim 1.3s ease;",
+			"}",
+			/* IRCv3 reaction pills */
+			".silicon-reactions {",
+			"  display: flex;",
+			"  flex-wrap: wrap;",
+			"  gap: 4px;",
+			"  margin-top: 3px;",
+			"}",
+			".silicon-react-pill {",
+			"  display: inline-flex;",
+			"  align-items: center;",
+			"  gap: 4px;",
+			"  padding: 1px 7px;",
+			"  border-radius: 999px;",
+			"  border: 1px solid rgba(127, 127, 127, 0.28);",
+			"  background-color: rgba(127, 127, 127, 0.10);",
+			"  color: inherit;",
+			"  font-family: -apple-system, BlinkMacSystemFont, sans-serif;",
+			"  font-size: 0.85em;",
+			"  line-height: 1.4;",
+			"  cursor: pointer;",
+			"  user-select: none;",
+			"  -webkit-user-select: none;",
+			"}",
+			".silicon-react-pill:hover {",
+			"  border-color: rgba(56, 132, 255, 0.72);",
+			"  background-color: rgba(56, 132, 255, 0.16);",
+			"}",
+			".silicon-react-pill.silicon-react-mine {",
+			"  border-color: rgba(56, 132, 255, 0.65);",
+			"  background-color: rgba(56, 132, 255, 0.20);",
+			"}",
+			".silicon-react-count {",
+			"  font-size: 0.9em;",
+			"  font-weight: 600;",
+			"  font-variant-numeric: tabular-nums;",
+			"}",
+			".silicon-react-add {",
+			"  display: none;",
+			"  padding: 1px 6px;",
+			"  opacity: 0.72;",
+			"}",
+			"body[data-silicon-ircv3=\"1\"] .silicon-react-add {",
+			"  display: inline-flex;",
+			"}",
+			/* Floating hover action toolbar (only active when server supports message-tags) */
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid] {",
+			"  position: relative;",
+			"}",
+			".silicon-hover-actions {",
+			"  position: absolute;",
+			"  top: 1px;",
+			"  right: 10px;",
+			"  display: none;",
+			"  align-items: center;",
+			"  gap: 2px;",
+			"  padding: 2px 3px;",
+			"  border-radius: 7px;",
+			"  background-color: rgba(250, 251, 252, 0.95);",
+			"  border: 1px solid rgba(0, 0, 0, 0.14);",
+			"  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);",
+			"  z-index: 30;",
+			"  font-family: -apple-system, BlinkMacSystemFont, sans-serif;",
+			"}",
+			"body[data-appearance=\"dark\"] .silicon-hover-actions {",
+			"  background-color: rgba(42, 44, 50, 0.96);",
+			"  border-color: rgba(255, 255, 255, 0.15);",
+			"  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);",
+			"}",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid]:hover > .silicon-hover-actions,",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-picker-open > .silicon-hover-actions {",
+			"  display: inline-flex;",
+			"}",
+			".silicon-hover-btn {",
+			"  border: 0;",
+			"  background: transparent;",
+			"  color: inherit;",
+			"  font-family: inherit;",
+			"  font-size: 11.5px;",
+			"  line-height: 1;",
+			"  padding: 3px 6px;",
+			"  border-radius: 5px;",
+			"  cursor: pointer;",
+			"  display: inline-flex;",
+			"  align-items: center;",
+			"  gap: 3px;",
+			"}",
+			".silicon-hover-btn:hover {",
+			"  background-color: rgba(56, 132, 255, 0.18);",
+			"  color: #4b8ff7;",
+			"}",
+			".silicon-emoji-popover {",
+			"  position: absolute;",
+			"  top: 25px;",
+			"  right: 0;",
+			"  display: none;",
+			"  align-items: center;",
+			"  gap: 2px;",
+			"  padding: 3px 5px;",
+			"  border-radius: 8px;",
+			"  background-color: rgba(250, 251, 252, 0.98);",
+			"  border: 1px solid rgba(0, 0, 0, 0.14);",
+			"  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);",
+			"  z-index: 40;",
+			"}",
+			"body[data-appearance=\"dark\"] .silicon-emoji-popover {",
+			"  background-color: rgba(38, 40, 46, 0.98);",
+			"  border-color: rgba(255, 255, 255, 0.16);",
+			"  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);",
+			"}",
+			"div.line.silicon-picker-open .silicon-emoji-popover {",
+			"  display: inline-flex;",
+			"}",
+			".silicon-emoji-btn {",
+			"  border: 0;",
+			"  background: transparent;",
+			"  font-size: 15px;",
+			"  padding: 3px 4px;",
+			"  border-radius: 5px;",
+			"  cursor: pointer;",
+			"}",
+			".silicon-emoji-btn:hover {",
+			"  background-color: rgba(56, 132, 255, 0.18);",
+			"}",
+			".silicon-emoji-more {",
+			"  font-size: 13px;",
+			"  opacity: 0.78;",
 			"}"
 		].join("\n");
+
+		var ircv3Enabled = false;
+		var reactionsByMsgId = Object.create(null);
+		var reactionCacheOrder = [];
+		var openPickerLine = null;
+
+		function postToNative(handlerName, payload) {
+			try {
+				if (window.webkit &&
+					window.webkit.messageHandlers &&
+					window.webkit.messageHandlers[handlerName])
+				{
+					window.webkit.messageHandlers[handlerName].postMessage(payload);
+				}
+			} catch (err) {
+				/* Ignore bridge errors if view is tearing down. */
+			}
+		}
+
+		function getBuffer() {
+			return document.getElementById("messageBuffer") || document.body;
+		}
+
+		function closeOpenPicker() {
+			if (openPickerLine) {
+				openPickerLine.classList.remove("silicon-picker-open");
+				openPickerLine = null;
+			}
+		}
+
+		function togglePickerForLine(lineElement) {
+			if (ircv3Enabled === false || lineElement == null) {
+				return;
+			}
+
+			if (openPickerLine === lineElement) {
+				closeOpenPicker();
+				return;
+			}
+
+			closeOpenPicker();
+			openPickerLine = lineElement;
+			lineElement.classList.add("silicon-picker-open");
+		}
+
+		function triggerReplyForLine(lineElement) {
+			if (ircv3Enabled === false) {
+				return;
+			}
+
+			closeOpenPicker();
+
+			var meta = extractLineMetadata(lineElement);
+
+			if (meta == null) {
+				return;
+			}
+
+			postToNative("beginReplyToMessage", [meta.messageId, meta.nickname, meta.preview]);
+		}
+
+		function triggerReaction(messageId, emoji) {
+			if (ircv3Enabled === false || !messageId) {
+				return;
+			}
+
+			var trimmed = (typeof emoji === "string") ? emoji.trim() : "";
+
+			if (!trimmed || /\s/.test(trimmed)) {
+				return;
+			}
+
+			closeOpenPicker();
+			postToNative("sendReactionToMessage", [messageId, trimmed]);
+		}
+
+		function jumpToMessage(messageId) {
+			if (!messageId) {
+				return false;
+			}
+
+			var targetLine = findLineByMessageId(messageId, getBuffer());
+
+			if (targetLine == null) {
+				return false;
+			}
+
+			if (typeof TextualScroller !== "undefined" && TextualScroller.scrollElementToCenter) {
+				TextualScroller.scrollElementToCenter(targetLine);
+			} else if (targetLine.scrollIntoView) {
+				targetLine.scrollIntoView({ behavior: "smooth", block: "center" });
+			}
+
+			targetLine.classList.remove("silicon-reply-flash");
+			void targetLine.offsetWidth;
+			targetLine.classList.add("silicon-reply-flash");
+
+			return true;
+		}
+
+		function attachHoverActionsIfNeeded(lineElement) {
+			if (lineElement == null || lineElement.getAttribute == null) {
+				return;
+			}
+
+			if (lineElement.getAttribute("data-silicon-actions") === "1") {
+				return;
+			}
+
+			var msgId = lineElement.getAttribute("data-msgid");
+
+			if (!msgId) {
+				return;
+			}
+
+			var lineType = lineElement.getAttribute("data-line-type");
+
+			if (lineType && ENHANCED_LINE_TYPES[lineType] !== true) {
+				return;
+			}
+
+			var bar = document.createElement("div");
+			bar.className = "silicon-hover-actions";
+
+			var replyBtn = document.createElement("button");
+			replyBtn.type = "button";
+			replyBtn.className = "silicon-hover-btn";
+			replyBtn.setAttribute("title", "Reply to message");
+			replyBtn.appendChild(document.createTextNode("\u21A9 Reply"));
+			replyBtn.addEventListener("click", function (ev) {
+				ev.stopPropagation();
+				triggerReplyForLine(lineElement);
+			});
+
+			var reactBtn = document.createElement("button");
+			reactBtn.type = "button";
+			reactBtn.className = "silicon-hover-btn";
+			reactBtn.setAttribute("title", "React with emoji");
+			reactBtn.appendChild(document.createTextNode("\u263A+"));
+			reactBtn.addEventListener("click", function (ev) {
+				ev.stopPropagation();
+				togglePickerForLine(lineElement);
+			});
+
+			var popover = document.createElement("div");
+			popover.className = "silicon-emoji-popover";
+			popover.addEventListener("click", function (ev) {
+				ev.stopPropagation();
+			});
+
+			QUICK_REACTIONS.forEach(function (emoji) {
+				var btn = document.createElement("button");
+				btn.type = "button";
+				btn.className = "silicon-emoji-btn";
+				btn.appendChild(document.createTextNode(emoji));
+				btn.addEventListener("click", function (ev) {
+					ev.stopPropagation();
+					triggerReaction(msgId, emoji);
+				});
+				popover.appendChild(btn);
+			});
+
+			var moreBtn = document.createElement("button");
+			moreBtn.type = "button";
+			moreBtn.className = "silicon-emoji-btn silicon-emoji-more";
+			moreBtn.setAttribute("title", "Other emoji\u2026");
+			moreBtn.appendChild(document.createTextNode("\u2026"));
+			moreBtn.addEventListener("click", function (ev) {
+				ev.stopPropagation();
+				closeOpenPicker();
+				postToNative("promptReactionForMessage", [msgId]);
+			});
+			popover.appendChild(moreBtn);
+
+			bar.appendChild(replyBtn);
+			bar.appendChild(reactBtn);
+			bar.appendChild(popover);
+			lineElement.appendChild(bar);
+
+			lineElement.setAttribute("data-silicon-actions", "1");
+		}
+
+		function resolvePendingReplyChipsForTarget(lineElement) {
+			var msgId = lineElement.getAttribute ? lineElement.getAttribute("data-msgid") : null;
+
+			if (!msgId) {
+				return;
+			}
+
+			var buffer = getBuffer();
+
+			if (buffer == null || buffer.querySelectorAll == null) {
+				return;
+			}
+
+			var unresolved = buffer.querySelectorAll(".silicon-reply-ref[data-resolved=\"0\"]");
+
+			if (unresolved.length === 0) {
+				return;
+			}
+
+			var meta = extractLineMetadata(lineElement);
+
+			if (meta == null) {
+				return;
+			}
+
+			for (var i = 0; i < unresolved.length; i++) {
+				if (unresolved[i].getAttribute("data-reply-target") === msgId) {
+					populateReplyChip(unresolved[i], meta, document);
+				}
+			}
+		}
+
+		function enhanceLine(lineElement) {
+			if (lineElement == null || lineElement.getAttribute == null) {
+				return;
+			}
+
+			processLineElement(lineElement, document);
+			attachReplyChipIfNeeded(lineElement, getBuffer(), document, jumpToMessage);
+			attachHoverActionsIfNeeded(lineElement);
+			resolvePendingReplyChipsForTarget(lineElement);
+
+			var msgId = lineElement.getAttribute("data-msgid");
+
+			if (msgId && reactionsByMsgId[msgId]) {
+				renderReactionsOnLine(
+					lineElement,
+					reactionsByMsgId[msgId],
+					document,
+					triggerReaction,
+					togglePickerForLine
+				);
+			}
+		}
 
 		function injectStyleOnce() {
 			if (document.getElementById(STYLE_ID)) {
@@ -273,21 +1017,121 @@
 			var lines = container.querySelectorAll("div.line");
 
 			for (var i = 0; i < lines.length; i++) {
-				processLineElement(lines[i], document);
+				enhanceLine(lines[i]);
 			}
+		}
+
+		function cacheReactions(messageId, reactions) {
+			if (!reactionsByMsgId[messageId]) {
+				if (reactionCacheOrder.length >= MAX_CACHED_REACTION_MESSAGES) {
+					var oldest = reactionCacheOrder.shift();
+					if (oldest) {
+						delete reactionsByMsgId[oldest];
+					}
+				}
+				reactionCacheOrder.push(messageId);
+			}
+
+			reactionsByMsgId[messageId] = reactions;
+		}
+
+		/* Public API invoked from Objective-C (TVCLogController) */
+		window.SiliconIRCv3 = {
+			setEnabled: function (enabled) {
+				ircv3Enabled = (enabled === true);
+
+				if (document.body) {
+					document.body.setAttribute("data-silicon-ircv3", ircv3Enabled ? "1" : "0");
+				}
+
+				if (ircv3Enabled === false) {
+					closeOpenPicker();
+				}
+			},
+
+			updateReactions: function (messageId, reactions) {
+				if (typeof messageId !== "string" || messageId.length === 0) {
+					return;
+				}
+
+				var safeList = Array.isArray(reactions) ? reactions : [];
+				cacheReactions(messageId, safeList);
+
+				var targetLine = findLineByMessageId(messageId, getBuffer());
+
+				if (targetLine) {
+					renderReactionsOnLine(
+						targetLine,
+						safeList,
+						document,
+						triggerReaction,
+						togglePickerForLine
+					);
+				}
+			},
+
+			jumpToMessage: function (messageId) {
+				return jumpToMessage(messageId);
+			}
+		};
+
+		function findAncestorLine(node) {
+			var current = node;
+
+			while (current && current !== document.body) {
+				if (current.nodeType === 1 &&
+					current.tagName &&
+					current.tagName.toLowerCase() === "div" &&
+					elementHasClass(current, "line"))
+				{
+					return current;
+				}
+
+				current = current.parentNode;
+			}
+
+			return null;
 		}
 
 		function start() {
 			try {
 				injectStyleOnce();
 
-				var buffer = document.getElementById("messageBuffer") || document.body;
+				if (document.body) {
+					document.body.setAttribute("data-silicon-ircv3", ircv3Enabled ? "1" : "0");
+				}
+
+				var buffer = getBuffer();
 
 				if (buffer == null) {
 					return;
 				}
 
 				processContainer(buffer);
+
+				document.addEventListener("click", function () {
+					closeOpenPicker();
+				}, false);
+
+				document.addEventListener("keydown", function (ev) {
+					if (ev && ev.key === "Escape") {
+						closeOpenPicker();
+					}
+				}, false);
+
+				/* Provide message context to TVCLogPolicy right before WebKit builds the native NSMenu. */
+				document.addEventListener("contextmenu", function (ev) {
+					closeOpenPicker();
+
+					var line = ev ? findAncestorLine(ev.target) : null;
+					var meta = line ? extractLineMetadata(line) : null;
+
+					if (meta) {
+						postToNative("setContextMessage", [meta.messageId, meta.nickname, meta.preview]);
+					} else {
+						postToNative("setContextMessage", [null]);
+					}
+				}, true);
 
 				if (typeof MutationObserver === "undefined") {
 					return;
@@ -305,7 +1149,7 @@
 							}
 
 							if (node.classList && node.classList.contains("line")) {
-								processLineElement(node, document);
+								enhanceLine(node);
 							} else {
 								processContainer(node);
 							}

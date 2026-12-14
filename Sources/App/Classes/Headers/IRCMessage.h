@@ -56,6 +56,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly, copy, nullable) NSDictionary<NSString *, NSString *> *messageTags; /* IRCv3 message tags. See ircv3.net for more information regarding extensions in the IRC protocol. */
 @property (readonly, copy, nullable) NSString *messageIdentifier; /* IRCv3 @msgid tag, if non-empty. */
 @property (readonly, copy, nullable) NSString *messageLabel; /* IRCv3 @label tag, if non-empty. */
+@property (readonly, copy, nullable) NSString *replyToMessageIdentifier; /* IRCv3 @+reply (or @+draft/reply) tag, if valid. */
+@property (readonly, copy, nullable) NSString *reactionValue; /* IRCv3 @+draft/react (or @+react) tag, if valid. */
 @property (readonly, copy, nullable) NSString *senderAccountName; /* IRCv3 @account tag, normalized (nil if absent/empty/"*"). */
 @property (readonly) BOOL senderIsBot; /* YES if IRCv3 @bot (or @draft/bot) tag is present. */
 

@@ -5,7 +5,7 @@
 	<key>Reserved Information</key>
 	<dict>
 		<key>Next Index Value</key>
-		<real>5120</real>
+		<real>5122</real>
 	</dict>
 	<key>adchat</key>
 	<dict>
@@ -630,6 +630,15 @@
 		<key>arguments</key>
 		<string>&lt;input&gt;</string>
 	</dict>
+	<key>react</key>
+	<dict>
+		<key>developerModeOnly</key>
+		<false/>
+		<key>indexValue</key>
+		<integer>5120</integer>
+		<key>arguments</key>
+		<string>&lt;msgid&gt; &lt;emoji&gt;</string>
+	</dict>
 	<key>recv</key>
 	<dict>
 		<key>developerModeOnly</key>
@@ -654,6 +663,15 @@
 		<integer>5061</integer>
 		<key>arguments</key>
 		<string>[target]</string>
+	</dict>
+	<key>reply</key>
+	<dict>
+		<key>developerModeOnly</key>
+		<false/>
+		<key>indexValue</key>
+		<integer>5121</integer>
+		<key>arguments</key>
+		<string>&lt;msgid&gt; &lt;message&gt;</string>
 	</dict>
 	<key>server</key>
 	<dict>

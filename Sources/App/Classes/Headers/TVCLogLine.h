@@ -94,6 +94,7 @@ typedef NS_ENUM(NSUInteger, TVCLogLineMemberType) {
 @property (readonly, copy) NSString *command; // Can be the actual command (PRIVMSG, NOTICE, etc.) or the raw numeric (001, 002, etc.)
 @property (readonly, copy) NSString *uniqueIdentifier;
 @property (readonly, copy, nullable) NSString *messageIdentifier; /* IRCv3 @msgid tag, if present */
+@property (readonly, copy, nullable) NSString *replyToMessageIdentifier; /* IRCv3 @+reply tag, if present */
 @property (readonly) TVCLogLineType lineType;
 @property (readonly) TVCLogLineMemberType memberType;
 @property (readonly, copy, nullable) NSArray<NSString *> *highlightKeywords;
@@ -131,6 +132,7 @@ typedef NS_ENUM(NSUInteger, TVCLogLineMemberType) {
 @property (nonatomic, copy, readwrite, nullable) NSArray<NSString *> *excludeKeywords;
 @property (nonatomic, copy, readwrite, nullable) NSDictionary<NSString *, id> *rendererAttributes;
 @property (nonatomic, copy, readwrite, nullable) NSString *messageIdentifier;
+@property (nonatomic, copy, readwrite, nullable) NSString *replyToMessageIdentifier;
 @end
 
 NS_ASSUME_NONNULL_END

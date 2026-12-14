@@ -127,6 +127,7 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 }
 
 static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
+static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 
 @interface TVCMainWindowTypingIndicatorBarView : NSView
 @end
@@ -152,6 +153,37 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 	NSRect dividerRect = NSMakeRect(0.0, NSMaxY(bounds) - 1.0, NSWidth(bounds), 1.0);
 	[[NSColor separatorColor] setFill];
 	NSRectFill(dividerRect);
+}
+
+@end
+
+@interface TVCMainWindowReplyComposerBarView : NSView
+@end
+
+@implementation TVCMainWindowReplyComposerBarView
+
+- (BOOL)isOpaque
+{
+	return YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+	if ([self needsToDrawRect:dirtyRect] == NO) {
+		return;
+	}
+
+	NSRect bounds = self.bounds;
+
+	[[NSColor windowBackgroundColor] setFill];
+	NSRectFill(bounds);
+
+	[[[NSColor controlAccentColor] colorWithAlphaComponent:0.10] setFill];
+	NSRectFillUsingOperation(bounds, NSCompositingOperationSourceOver);
+
+	NSRect dividerRect = NSMakeRect(0.0, NSMaxY(bounds) - 1.0, NSWidth(bounds), 1.0);
+	[[[NSColor controlAccentColor] colorWithAlphaComponent:0.35] setFill];
+	NSRectFillUsingOperation(dividerRect, NSCompositingOperationSourceOver);
 }
 
 @end
@@ -183,6 +215,10 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 @property (nonatomic, assign, readwrite) BOOL reloadingTheme;
 @property (nonatomic, strong, nullable) TVCMainWindowTypingIndicatorBarView *typingIndicatorBarView;
 @property (nonatomic, strong, nullable) NSTextField *typingIndicatorLabel;
+@property (nonatomic, strong, nullable) TVCMainWindowReplyComposerBarView *replyComposerBarView;
+@property (nonatomic, strong, nullable) NSButton *replyComposerSummaryButton;
+@property (nonatomic, strong, nullable) NSButton *replyComposerCloseButton;
+@property (nonatomic, strong, nullable) NSLayoutConstraint *replyComposerBarHeightConstraint;
 @end
 
 #define _treeDragItemType		TVCServerListDragType
@@ -322,6 +358,11 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 								 object:nil];
 
 	[RZNotificationCenter() addObserver:self
+							   selector:@selector(replyDraftDidChange:)
+								   name:IRCClientReplyDraftDidChangeNotification
+								 object:nil];
+
+	[RZNotificationCenter() addObserver:self
 							   selector:@selector(typingPreferencesDidChange:)
 								   name:TPCPreferencesUserDefaultsDidChangeNotification
 								 object:nil];
@@ -379,26 +420,71 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 	[label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
 
 	[barView addSubview:label];
+
+	TVCMainWindowReplyComposerBarView *replyBarView = [[TVCMainWindowReplyComposerBarView alloc] initWithFrame:NSZeroRect];
+	replyBarView.translatesAutoresizingMaskIntoConstraints = NO;
+	replyBarView.hidden = YES;
+	if (@available(macOS 14.0, *)) {
+		replyBarView.clipsToBounds = YES;
+	}
+
+	NSButton *replySummaryButton = [NSButton buttonWithTitle:@"" target:self action:@selector(jumpToPendingReplyMessage:)];
+	replySummaryButton.translatesAutoresizingMaskIntoConstraints = NO;
+	replySummaryButton.bordered = NO;
+	replySummaryButton.alignment = NSTextAlignmentLeft;
+	replySummaryButton.lineBreakMode = NSLineBreakByTruncatingTail;
+	replySummaryButton.toolTip = TXLocalizationNotNeeded(@"Jump to referenced message");
+	[replySummaryButton setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+	[replySummaryButton setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	NSButton *replyCloseButton = [NSButton buttonWithTitle:@"\u2715" target:self action:@selector(cancelPendingReply:)];
+	replyCloseButton.translatesAutoresizingMaskIntoConstraints = NO;
+	replyCloseButton.bordered = NO;
+	replyCloseButton.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
+	replyCloseButton.toolTip = TXLocalizationNotNeeded(@"Cancel reply (Esc)");
+	replyCloseButton.accessibilityLabel = TXLocalizationNotNeeded(@"Cancel reply");
+	[replyCloseButton setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+	[replyCloseButton setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	[replyBarView addSubview:replySummaryButton];
+	[replyBarView addSubview:replyCloseButton];
+
 	if (loadingView != nil && loadingView.superview == rootView) {
 		[rootView addSubview:barView positioned:NSWindowBelow relativeTo:loadingView];
+		[rootView addSubview:replyBarView positioned:NSWindowBelow relativeTo:loadingView];
 	} else {
 		[rootView addSubview:barView];
+		[rootView addSubview:replyBarView];
 	}
+
+	NSLayoutConstraint *replyHeightConstraint = [replyBarView.heightAnchor constraintEqualToConstant:0.0];
 
 	NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray arrayWithArray:@[
 		[barView.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor],
 		[barView.trailingAnchor constraintEqualToAnchor:rootView.trailingAnchor],
 		[barView.heightAnchor constraintEqualToConstant:TVCMainWindowTypingIndicatorBarHeight],
-		[barView.bottomAnchor constraintEqualToAnchor:inputContentView.topAnchor],
 		[splitView.bottomAnchor constraintEqualToAnchor:barView.topAnchor],
 		[label.centerYAnchor constraintEqualToAnchor:barView.centerYAnchor],
-		[label.trailingAnchor constraintEqualToAnchor:barView.trailingAnchor constant:-12.0]
+		[label.trailingAnchor constraintEqualToAnchor:barView.trailingAnchor constant:-12.0],
+
+		[replyBarView.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor],
+		[replyBarView.trailingAnchor constraintEqualToAnchor:rootView.trailingAnchor],
+		replyHeightConstraint,
+		[replyBarView.topAnchor constraintEqualToAnchor:barView.bottomAnchor],
+		[replyBarView.bottomAnchor constraintEqualToAnchor:inputContentView.topAnchor],
+		[replySummaryButton.centerYAnchor constraintEqualToAnchor:replyBarView.centerYAnchor],
+		[replySummaryButton.trailingAnchor constraintLessThanOrEqualToAnchor:replyCloseButton.leadingAnchor constant:-8.0],
+		[replyCloseButton.centerYAnchor constraintEqualToAnchor:replyBarView.centerYAnchor],
+		[replyCloseButton.trailingAnchor constraintEqualToAnchor:replyBarView.trailingAnchor constant:-10.0],
+		[replyCloseButton.widthAnchor constraintEqualToConstant:22.0]
 	]];
 
 	if (inputBackgroundView != nil) {
 		[constraints addObject:[label.leadingAnchor constraintEqualToAnchor:inputBackgroundView.leadingAnchor constant:2.0]];
+		[constraints addObject:[replySummaryButton.leadingAnchor constraintEqualToAnchor:inputBackgroundView.leadingAnchor constant:2.0]];
 	} else {
 		[constraints addObject:[label.leadingAnchor constraintEqualToAnchor:barView.leadingAnchor constant:12.0]];
+		[constraints addObject:[replySummaryButton.leadingAnchor constraintEqualToAnchor:replyBarView.leadingAnchor constant:12.0]];
 	}
 
 	if (loadingView != nil && loadingView.superview == rootView) {
@@ -409,6 +495,10 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 
 	self.typingIndicatorBarView = barView;
 	self.typingIndicatorLabel = label;
+	self.replyComposerBarView = replyBarView;
+	self.replyComposerSummaryButton = replySummaryButton;
+	self.replyComposerCloseButton = replyCloseButton;
+	self.replyComposerBarHeightConstraint = replyHeightConstraint;
 }
 
 - (void)configureKeyboardNavigationAndAccessibility
@@ -451,6 +541,120 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 {
 	if (notification.object == self.selectedClient) {
 		[self updateTypingIndicator];
+	}
+}
+
+- (void)replyDraftDidChange:(NSNotification *)notification
+{
+	if (notification.object != self.selectedClient) {
+		return;
+	}
+
+	[self updateReplyComposerBar];
+
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u != nil && c != nil && [u pendingReplyDraftForChannel:c] != nil) {
+		[self.inputTextField focus];
+	}
+}
+
+- (void)updateReplyComposerBar
+{
+	if (self.replyComposerBarView == nil || self.replyComposerBarHeightConstraint == nil) {
+		return;
+	}
+
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+	IRCv3ReplyDraft *draft = (u != nil && c != nil) ? [u pendingReplyDraftForChannel:c] : nil;
+
+	if (draft == nil) {
+		self.replyComposerSummaryButton.attributedTitle = [NSAttributedString attributedString];
+		self.replyComposerBarView.hidden = YES;
+		self.replyComposerBarHeightConstraint.constant = 0.0;
+
+		return;
+	}
+
+	NSMutableParagraphStyle *paragraphStyle = [NSMutableParagraphStyle new];
+	paragraphStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+
+	NSFont *regularFont = [NSFont systemFontOfSize:11.5];
+	NSFont *boldFont = [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold];
+
+	NSMutableAttributedString *title = [NSMutableAttributedString new];
+	[title appendAttributedString:[[NSAttributedString alloc] initWithString:@"\u21A9 "
+																  attributes:@{
+		NSFontAttributeName : boldFont,
+		NSForegroundColorAttributeName : [NSColor controlAccentColor],
+		NSParagraphStyleAttributeName : paragraphStyle
+	}]];
+
+	if (draft.senderNickname.length > 0) {
+		[title appendAttributedString:[[NSAttributedString alloc] initWithString:@"Replying to "
+																	  attributes:@{
+			NSFontAttributeName : regularFont,
+			NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
+			NSParagraphStyleAttributeName : paragraphStyle
+		}]];
+
+		[title appendAttributedString:[[NSAttributedString alloc] initWithString:draft.senderNickname
+																	  attributes:@{
+			NSFontAttributeName : boldFont,
+			NSForegroundColorAttributeName : [NSColor labelColor],
+			NSParagraphStyleAttributeName : paragraphStyle
+		}]];
+	} else {
+		[title appendAttributedString:[[NSAttributedString alloc] initWithString:@"Replying to message"
+																	  attributes:@{
+			NSFontAttributeName : boldFont,
+			NSForegroundColorAttributeName : [NSColor labelColor],
+			NSParagraphStyleAttributeName : paragraphStyle
+		}]];
+	}
+
+	if (draft.messagePreview.length > 0) {
+		NSString *snippetText = [NSString stringWithFormat:@": \u201C%@\u201D", draft.messagePreview];
+
+		[title appendAttributedString:[[NSAttributedString alloc] initWithString:snippetText
+																	  attributes:@{
+			NSFontAttributeName : regularFont,
+			NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
+			NSParagraphStyleAttributeName : paragraphStyle
+		}]];
+	}
+
+	self.replyComposerSummaryButton.attributedTitle = title;
+	self.replyComposerBarView.hidden = NO;
+	self.replyComposerBarHeightConstraint.constant = TVCMainWindowReplyComposerBarHeight;
+	[self.replyComposerBarView setNeedsDisplay:YES];
+}
+
+- (void)cancelPendingReply:(nullable id)sender
+{
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u != nil && c != nil) {
+		[u clearPendingReplyDraftForChannel:c];
+	}
+}
+
+- (void)jumpToPendingReplyMessage:(nullable id)sender
+{
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u == nil || c == nil) {
+		return;
+	}
+
+	IRCv3ReplyDraft *draft = [u pendingReplyDraftForChannel:c];
+
+	if (draft != nil) {
+		[c.viewController jumpToMessageIdentifier:draft.messageIdentifier];
 	}
 }
 
@@ -503,6 +707,7 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 	[self updateVibrancyWithAppearance:appearance];
 
 	[self.typingIndicatorBarView setNeedsDisplay:YES];
+	[self.replyComposerBarView setNeedsDisplay:YES];
 
 	[self notifyApplicationAppearanceChanged];
 }
@@ -1439,6 +1644,15 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 
 - (void)exitFullscreenMode:(NSEvent *)e // escape key
 {
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u != nil && c != nil && [u pendingReplyDraftForChannel:c] != nil) {
+		[u clearPendingReplyDraftForChannel:c];
+
+		return;
+	}
+
 	if (self.inFullscreenMode) {
 		[self toggleFullScreen:nil];
 
@@ -2309,6 +2523,7 @@ static CGFloat const TVCMainWindowTypingIndicatorBarHeight = 20.0;
 	IRCChannel *c = self.selectedChannel;
 
 	[self updateTypingIndicator];
+	[self updateReplyComposerBar];
 
 	if (u == nil && c == nil) {
 		self.title = [TPCApplicationInfo applicationName];
