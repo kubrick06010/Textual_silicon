@@ -42,6 +42,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 TEXTUAL_EXTERN NSString * const TPCPreferencesThemeNameDefaultsKey;
+TEXTUAL_EXTERN NSString * const TPCPreferencesThemeDarkAppearanceNameDefaultsKey;
 TEXTUAL_EXTERN NSString * const TPCPreferencesThemeFontNameDefaultsKey;
 TEXTUAL_EXTERN NSString * const TPCPreferencesThemeFontSizeDefaultsKey;
 TEXTUAL_EXTERN NSString * const TPCPreferencesMessagePresentationStyleDefaultsKey;
@@ -256,6 +257,8 @@ typedef NS_ENUM(NSUInteger, TVCLogMessagePresentationStyle) {
 
 + (NSString *)themeName;
 + (NSString *)themeNameDefault;
++ (NSString *)themeNameForDarkAppearance;
++ (NSString *)effectiveThemeName;
 
 + (NSString *)themeNicknameFormat;
 + (NSString *)themeNicknameFormatDefault;

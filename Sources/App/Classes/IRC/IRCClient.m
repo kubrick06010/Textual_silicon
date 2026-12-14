@@ -86,6 +86,7 @@
 #import "TPCApplicationInfo.h"
 #import "TPCPathInfo.h"
 #import "TPCPreferencesLocalPrivate.h"
+#import "TPCPreferencesReload.h"
 #import "TPCPreferencesUserDefaults.h"
 #import "TPCResourceManager.h"
 #import "TPCThemeController.h"
@@ -262,6 +263,13 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) IRCv3MessageDeduplicator *messageDeduplicator;
 @property (nonatomic, strong) IRCv3ReadMarkerTracker *readMarkerTracker;
 @property (nonatomic, strong) IRCv3ReactionTracker *reactionTracker;
+@property (nonatomic, strong) IRCv3OwnMessageTracker *ownMessageTracker;
+@property (nonatomic, strong) IRCv3ReconnectPolicy *reconnectPolicy;
+@property (nonatomic, strong) IRCv3UnsentMessageStore *unsentMessageStore;
+@property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
+@property (nonatomic, copy, nullable) NSString *reclaimMonitoredNickname;
+@property (nonatomic, strong) NSMutableSet<NSString *> *monitoredQueryNicknames;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *queryOnlineStatusByNickname;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCv3ReplyDraft *> *pendingReplyDraftsByChannelId;
 @property (nonatomic, strong, nullable) IRCv3SCRAMSHA256Session *saslScramSession;
 @property (nonatomic, strong) IRCv3SASLChunkBuffer *saslChunkBuffer;
@@ -360,6 +368,11 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.messageDeduplicator = [IRCv3MessageDeduplicator new];
 	self.readMarkerTracker = [IRCv3ReadMarkerTracker new];
 	self.reactionTracker = [IRCv3ReactionTracker new];
+	self.ownMessageTracker = [IRCv3OwnMessageTracker new];
+	self.reconnectPolicy = [IRCv3ReconnectPolicy new];
+	self.unsentMessageStore = [IRCv3UnsentMessageStore new];
+	self.monitoredQueryNicknames = [NSMutableSet set];
+	self.queryOnlineStatusByNickname = [NSMutableDictionary dictionary];
 	self.pendingReplyDraftsByChannelId = [NSMutableDictionary dictionary];
 	self.saslChunkBuffer = [IRCv3SASLChunkBuffer new];
 
@@ -458,6 +471,12 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.messageDeduplicator = nil;
 	self.readMarkerTracker = nil;
 	self.reactionTracker = nil;
+	self.ownMessageTracker = nil;
+	self.reconnectPolicy = nil;
+	self.unsentMessageStore = nil;
+	self.reclaimMonitoredNickname = nil;
+	self.monitoredQueryNicknames = nil;
+	self.queryOnlineStatusByNickname = nil;
 	self.pendingReplyDraftsByChannelId = nil;
 	self.saslScramSession = nil;
 	self.saslChunkBuffer = nil;
@@ -844,6 +863,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	}
 
 	[self zncPlaybackClearChannel:channel];
+	[self.ownMessageTracker clearTarget:channel.name];
+	[self.unsentMessageStore removeRecordsForTarget:channel.name];
+	[self _unmonitorNicknameForPrivateMessageQuery:channel];
 
 	if (self.hiddenCommandResponsesQuery == channel) {
 		self.hiddenCommandResponsesQuery = channel;
@@ -1304,6 +1326,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 		[self updateStoredChannelList];
 	}
+
+	if (channel.isPrivateMessage && self.isLoggedIn) {
+		[self _monitorNicknameForPrivateMessageQuery:channel];
+	}
 }
 
 - (void)addChannel:(IRCChannel *)channel atPosition:(NSUInteger)position
@@ -1319,6 +1345,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 		[self updateStoredChannelList];
 	}
+
+	if (channel.isPrivateMessage && self.isLoggedIn) {
+		[self _monitorNicknameForPrivateMessageQuery:channel];
+	}
 }
 
 - (void)removeChannel:(IRCChannel *)channel
@@ -1328,6 +1358,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self.messageDeduplicator clearTarget:channel.name];
 	[self.readMarkerTracker clearTarget:channel.name];
 	[self.reactionTracker clearTarget:channel.name];
+	[self.ownMessageTracker clearTarget:channel.name];
+	[self.unsentMessageStore removeRecordsForTarget:channel.name];
+	[self _unmonitorNicknameForPrivateMessageQuery:channel];
 	[self clearPendingReplyDraftForChannel:channel];
 
 	@synchronized(self.channelListPrivate) {
@@ -3372,6 +3405,25 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
 
 	NSParameterAssert(lineType != TVCLogLineTypeUndefined);
 
+	if (self.isLoggedIn == NO) {
+		NSString *rawText = string.string;
+		NSString *unsentToken = [self.unsentMessageStore storeMessageText:rawText
+															   targetName:channel.name
+															   commandTag:(NSUInteger)command
+												 replyToMessageIdentifier:replyToMessageIdentifier];
+
+		if (unsentToken.length > 0) {
+			[self _printUnsentMessage:rawText
+							   asType:lineType
+							  command:commandToSend
+							inChannel:channel
+			 replyToMessageIdentifier:replyToMessageIdentifier
+						  unsentToken:unsentToken];
+		}
+
+		return;
+	}
+
 	NSDictionary<NSString *, NSString *> *outgoingTags = nil;
 	NSString *effectiveReplyIdentifier = nil;
 
@@ -3692,12 +3744,108 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
 		case IRCLocalCommandCap: // Command: CAP
 		case IRCLocalCommandCaps: // Command: CAPS
 		{
+			NSString *trimmedArgs = stringIn.string.trim;
+
+			if (trimmedArgs.length > 0) {
+				NSArray<NSString *> *rawParts = [trimmedArgs componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+				NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithCapacity:rawParts.count];
+
+				for (NSString *part in rawParts) {
+					if (part.length > 0) {
+						[parts addObject:part];
+					}
+				}
+
+				NSString *action = (parts.count > 0) ? parts[0].lowercaseString : @"";
+
+				if ([action isEqualToString:@"ignored"] || [action isEqualToString:@"disabled"]) {
+					NSArray<NSString *> *ignored = self.config.disabledCapabilities;
+
+					if (ignored.count == 0) {
+						[self printDebugInformation:@"No IRCv3 capabilities are ignored on this server."];
+					} else {
+						[self printDebugInformation:[NSString stringWithFormat:@"Ignored IRCv3 capabilities on this server: %@", [ignored componentsJoinedByString:@", "]]];
+					}
+
+					break;
+				}
+
+				if (([action isEqualToString:@"ignore"] || [action isEqualToString:@"disable"]) && parts.count >= 2) {
+					NSString *capName = IRCv3NormalizeCapabilityName(parts[1]);
+
+					if (capName.length == 0) {
+						[self printDebugInformation:@"Usage: /cap ignore <capability>"];
+
+						break;
+					}
+
+					NSMutableArray<NSString *> *updated = [self.config.disabledCapabilities mutableCopy];
+
+					if ([updated containsObject:capName] == NO) {
+						[updated addObject:capName];
+
+						IRCClientConfigMutable *mutableConfig = [self.config mutableCopy];
+						mutableConfig.disabledCapabilities = updated;
+
+						[self updateConfig:[mutableConfig copy] updateSelection:NO];
+						[worldController() save];
+					}
+
+					[self printDebugInformation:[NSString stringWithFormat:@"IRCv3 capability '%@' added to this server's ignore list (applies on reconnect).", capName]];
+
+					break;
+				}
+
+				if (([action isEqualToString:@"unignore"] || [action isEqualToString:@"enable"]) && parts.count >= 2) {
+					NSString *capName = IRCv3NormalizeCapabilityName(parts[1]);
+
+					if (capName.length == 0) {
+						[self printDebugInformation:@"Usage: /cap unignore <capability>"];
+
+						break;
+					}
+
+					NSMutableArray<NSString *> *updated = [NSMutableArray array];
+					BOOL removed = NO;
+
+					for (NSString *entry in self.config.disabledCapabilities) {
+						if (IRCv3IsCapabilityDisabled(capName, @[entry])) {
+							removed = YES;
+						} else {
+							[updated addObject:entry];
+						}
+					}
+
+					if (removed) {
+						IRCClientConfigMutable *mutableConfig = [self.config mutableCopy];
+						mutableConfig.disabledCapabilities = updated;
+
+						[self updateConfig:[mutableConfig copy] updateSelection:NO];
+						[worldController() save];
+
+						[self printDebugInformation:[NSString stringWithFormat:@"IRCv3 capability '%@' removed from this server's ignore list (applies on reconnect).", capName]];
+					} else {
+						[self printDebugInformation:[NSString stringWithFormat:@"IRCv3 capability '%@' is not in this server's ignore list.", capName]];
+					}
+
+					break;
+				}
+
+				[self printDebugInformation:@"Usage: /cap [ignored | ignore <capability> | unignore <capability>]"];
+
+				break;
+			}
+
 			NSString *capabilities = self.enabledCapabilitiesStringValue;
 
 			if (capabilities.length == 0) {
 				[self printDebugInformation:TXTLS(@"IRC[5wa-lb]")];
 			} else {
 				[self printDebugInformation:TXTLS(@"IRC[7p9-rs]", capabilities)];
+			}
+
+			if (self.config.disabledCapabilities.count > 0) {
+				[self printDebugInformation:[NSString stringWithFormat:@"Ignored IRCv3 capabilities on this server: %@", [self.config.disabledCapabilities componentsJoinedByString:@", "]]];
 			}
 
 			break;
@@ -3722,6 +3870,86 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
 			}
 
 			[self requestChatHistory:request completion:nil];
+
+			break;
+		}
+		case IRCLocalCommandDarkstyle: // Command: DARKSTYLE
+		{
+			NSString *arg = stringIn.string.trim;
+
+			if (arg.length == 0) {
+				NSString *darkStyle = [TPCPreferences themeNameForDarkAppearance];
+				NSString *primaryStyle = [TPCPreferences themeName];
+
+				if (darkStyle.length == 0) {
+					[self printDebugInformation:[NSString stringWithFormat:@"Dark-mode style: (not set — using primary style '%@'). Usage: /darkstyle [style | list | clear]", primaryStyle]];
+				} else {
+					[self printDebugInformation:[NSString stringWithFormat:@"Dark-mode style: '%@' (primary style: '%@'). Use '/darkstyle clear' to disable.", darkStyle, primaryStyle]];
+				}
+
+				break;
+			}
+
+			NSString *lowerArg = arg.lowercaseString;
+
+			if ([lowerArg isEqualToString:@"clear"] || [lowerArg isEqualToString:@"off"] || [lowerArg isEqualToString:@"none"]) {
+				[TPCPreferences setThemeNameForDarkAppearance:@""];
+				[TPCPreferences performReloadAction:TPCPreferencesReloadActionStyle];
+				[self printDebugInformation:@"Cleared independent dark-mode style; both appearances will use your primary style."];
+
+				break;
+			}
+
+			if ([lowerArg isEqualToString:@"list"]) {
+				NSMutableArray<NSString *> *available = [NSMutableArray array];
+
+				[themeController() enumerateAvailableThemesWithBlock:^(NSString *fileName, TPCThemeStorageLocation storageLocation, BOOL multipleVariants, BOOL *stop) {
+					NSString *fullName = [TPCThemeController buildFilename:fileName forStorageLocation:storageLocation];
+
+					if (fullName.length > 0) {
+						[available addObject:fullName];
+					}
+				}];
+
+				if (available.count == 0) {
+					[self printDebugInformation:@"No styles found."];
+				} else {
+					[self printDebugInformation:[NSString stringWithFormat:@"Available styles: %@", [available componentsJoinedByString:@", "]]];
+				}
+
+				break;
+			}
+
+			NSString *resolvedName = nil;
+
+			if ([themeController() themeExists:arg]) {
+				resolvedName = arg;
+			} else {
+				NSString *customCandidate = [TPCThemeController buildFilename:arg forStorageLocation:TPCThemeStorageLocationCustom];
+				NSString *bundledCandidate = [TPCThemeController buildFilename:arg forStorageLocation:TPCThemeStorageLocationBundle];
+
+				if (customCandidate.length > 0 && [themeController() themeExists:customCandidate]) {
+					resolvedName = customCandidate;
+				} else if (bundledCandidate.length > 0 && [themeController() themeExists:bundledCandidate]) {
+					resolvedName = bundledCandidate;
+				}
+			}
+
+			if (resolvedName == nil) {
+				[self printDebugInformation:[NSString stringWithFormat:@"Style '%@' not found. Run '/darkstyle list' to see installed styles.", arg]];
+
+				break;
+			}
+
+			[TPCPreferences setThemeNameForDarkAppearance:resolvedName];
+			[TPCPreferences performReloadAction:TPCPreferencesReloadActionStyle];
+			[self printDebugInformation:[NSString stringWithFormat:@"Independent dark-mode style set to '%@'.", resolvedName]];
+
+			break;
+		}
+		case IRCLocalCommandSearch: // Command: SEARCH
+		{
+			[menuController() searchCurrentViewForString:stringIn.string];
 
 			break;
 		}
@@ -4674,6 +4902,9 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
 				if (client != self && [TPCPreferences nickAllConnections] == NO) {
 					continue;
 				}
+
+				client.wantsPrimaryNicknameReclaim = NO;
+				[client _unmonitorReclaimNicknameIfUnused];
 
 				[client changeNickname:newNickname];
 			}
@@ -6079,12 +6310,29 @@ completionBlock:completionBlock];
 		memberType = TVCLogLineMemberTypeLocalUser;
 	}
 
+	if (channel != nil &&
+		memberType == TVCLogLineMemberTypeLocalUser &&
+		referenceMessage.messageIdentifier.length > 0)
+	{
+		[self.ownMessageTracker recordOwnMessageIdentifier:referenceMessage.messageIdentifier
+												 forTarget:channel.name];
+	}
+
+	NSString *effectiveReplyIdentifier = (replyToMessageIdentifier.length > 0)
+		? replyToMessageIdentifier
+		: referenceMessage.replyToMessageIdentifier;
+
 	/* Define list of highlight keywords */
 	BOOL matchHighlights =
 		(channel &&
 		 channel.config.ignoreHighlights == NO &&
 		 (lineType == TVCLogLineTypePrivateMessage || lineType == TVCLogLineTypeAction) &&
 		 memberType == TVCLogLineMemberTypeNormal);
+
+	BOOL replyTargetsOwnMessage =
+		(matchHighlights &&
+		 effectiveReplyIdentifier.length > 0 &&
+		 [self.ownMessageTracker isOwnMessageIdentifier:effectiveReplyIdentifier forTarget:channel.name]);
 
 	NSMutableArray<NSString *> *excludeKeywords = nil;
 	NSMutableArray<NSString *> *matchKeywords = nil;
@@ -6130,13 +6378,21 @@ completionBlock:completionBlock];
 	}
 
 	/* Renderer attributes */
-	NSDictionary<NSString *, id> *rendererAttributes = nil;
+	NSMutableDictionary<NSString *, id> *rendererAttributesMutable = nil;
 
-	if (escapeMessage == NO) {
-		rendererAttributes = @{
-			TVCLogRendererConfigurationDoNotEscapeBodyAttribute : @(YES)
-		};
+	if (escapeMessage == NO || replyTargetsOwnMessage) {
+		rendererAttributesMutable = [NSMutableDictionary dictionaryWithCapacity:2];
+
+		if (escapeMessage == NO) {
+			rendererAttributesMutable[TVCLogRendererConfigurationDoNotEscapeBodyAttribute] = @(YES);
+		}
+
+		if (replyTargetsOwnMessage) {
+			rendererAttributesMutable[TVCLogRendererConfigurationForceHighlightAttribute] = @(YES);
+		}
 	}
+
+	NSDictionary<NSString *, id> *rendererAttributes = [rendererAttributesMutable copy];
 
 	/* Create new log entry */
 	TVCLogLineMutable *logLine = [TVCLogLineMutable new];
@@ -6157,7 +6413,7 @@ completionBlock:completionBlock];
 
 	logLine.messageBody = messageBody;
 	logLine.messageIdentifier = referenceMessage.messageIdentifier;
-	logLine.replyToMessageIdentifier = (replyToMessageIdentifier.length > 0) ? replyToMessageIdentifier : referenceMessage.replyToMessageIdentifier;
+	logLine.replyToMessageIdentifier = effectiveReplyIdentifier;
 
 	/* Has the date changed */
 	TVCLogLine *lastLine = ((channel) ? channel.lastLine : self.lastLine);
@@ -6192,6 +6448,83 @@ completionBlock:completionBlock];
 
 	/* Print to channel */
 	[channel print:logLine completionBlock:completionBlock];
+}
+
+- (void)_printUnsentMessage:(NSString *)messageBody
+					 asType:(TVCLogLineType)lineType
+					command:(NSString *)command
+				  inChannel:(IRCChannel *)channel
+   replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
+				unsentToken:(NSString *)unsentToken
+{
+	NSParameterAssert(messageBody != nil);
+	NSParameterAssert(command != nil);
+	NSParameterAssert(channel != nil);
+	NSParameterAssert(unsentToken != nil);
+
+	if (self.isTerminating) {
+		return;
+	}
+
+	NSDate *now = [NSDate date];
+	NSString *localNickname = (self.userNickname.length > 0) ? self.userNickname : self.config.nickname;
+
+	TVCLogLineMutable *logLine = [TVCLogLineMutable new];
+	logLine.command = command.lowercaseString;
+	logLine.lineType = lineType;
+	logLine.memberType = TVCLogLineMemberTypeLocalUser;
+	logLine.nickname = localNickname;
+	logLine.messageBody = messageBody;
+	logLine.replyToMessageIdentifier = replyToMessageIdentifier;
+	logLine.unsentToken = unsentToken;
+	logLine.receivedAt = now;
+
+	TVCLogLine *lastLine = channel.lastLine;
+	logLine.isFirstForDay = (lastLine == nil) ? YES : ([now isInSameDayAsDate:lastLine.receivedAt] == NO);
+
+	[channel print:logLine completionBlock:nil];
+}
+
+- (void)resendUnsentMessageWithToken:(NSString *)token inChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(token != nil);
+	NSParameterAssert(channel != nil);
+
+	IRCv3UnsentMessageRecord *record = [self.unsentMessageStore recordForToken:token];
+
+	if (record == nil) {
+		return;
+	}
+
+	if (self.isLoggedIn == NO) {
+		[self printDebugInformation:@"Cannot resend while disconnected. Reconnect and click Resend again." inChannel:channel];
+
+		return;
+	}
+
+	record = [self.unsentMessageStore consumeRecordForToken:token];
+
+	if (record == nil) {
+		return;
+	}
+
+	[channel.viewController markUnsentMessageResolvedForToken:token];
+
+	NSAttributedString *payload = [NSAttributedString attributedStringWithString:record.text];
+	IRCRemoteCommand command = (IRCRemoteCommand)record.commandTag;
+
+	if (command != IRCRemoteCommandPrivmsg &&
+		command != IRCRemoteCommandPrivmsgAction &&
+		command != IRCRemoteCommandNotice)
+	{
+		command = IRCRemoteCommandPrivmsg;
+	}
+
+	[self sendText:payload
+		 asCommand:command
+		 toChannel:channel
+	withEncryption:YES
+replyToMessageIdentifier:record.replyToMessageIdentifier];
 }
 
 - (void)printReply:(IRCMessage *)message
@@ -6408,6 +6741,10 @@ completionBlock:completionBlock];
 
 	self.tryingNicknameNumber = 0;
 	self.tryingNicknameSentNickname = nil;
+	self.wantsPrimaryNicknameReclaim = NO;
+	self.reclaimMonitoredNickname = nil;
+	[self.monitoredQueryNicknames removeAllObjects];
+	[self.queryOnlineStatusByNickname removeAllObjects];
 
 	self.preAwayUserNickname = nil;
 
@@ -8364,6 +8701,10 @@ completionBlock:completionBlock];
 
 	BOOL myself = [self nicknameIsMyself:sender];
 
+	if (myself == NO && isPrintOnlyMessage == NO) {
+		[self _attemptPrimaryNicknameReclaimForFreedNickname:sender];
+	}
+
 	IRCUser *user = nil;
 
 	if (isPrintOnlyMessage == NO) {
@@ -8549,11 +8890,18 @@ completionBlock:completionBlock];
 				self.tryingNicknameSentNickname = newNickname;
 			}
 
+			if ([newNickname isEqualToStringIgnoringCase:self.config.nickname]) {
+				self.wantsPrimaryNicknameReclaim = NO;
+				[self _unmonitorReclaimNicknameIfUnused];
+			}
+
 			/* Reload window title (our nickname is shown there) */
 			[mainWindow() updateTitleFor:self];
 		}
 		else
 		{
+			[self _attemptPrimaryNicknameReclaimForFreedNickname:oldNickname];
+
 			/* Update user tracking status for old nickname */
 			if (oldNicknameIgnoreInfo) {
 				[self updateUserTrackingStatusForEntry:oldNicknameIgnoreInfo withMessage:m];
@@ -8861,20 +9209,29 @@ completionBlock:completionBlock];
 	}
 }
 
+- (void)_haltAutoReconnectForFatalReason:(NSString *)reason
+{
+	[self.reconnectPolicy markFatalErrorWithReason:reason];
+	[self cancelReconnect];
+
+	__weak IRCClient *weakSelf = self;
+
+	self.disconnectCallback = ^{
+		[weakSelf cancelReconnect];
+	};
+
+	[self printDebugInformationToConsole:[NSString stringWithFormat:@"Automatic reconnect stopped: %@.", reason]];
+}
+
 - (void)receiveError:(IRCMessage *)m
 {
 	NSParameterAssert(m != nil);
 
 	NSString *message = m.sequence;
+	NSString *fatalReason = nil;
 
-	if (([message hasPrefix:@"Closing Link:"] && [message hasSuffix:@"(Excess Flood)"]) ||
-		([message hasPrefix:@"Closing Link:"] && [message hasSuffix:@"(Max SendQ exceeded)"]))
-	{
-		__weak IRCClient *weakSelf = self;
-
-		self.disconnectCallback = ^{
-			[weakSelf cancelReconnect];
-		};
+	if (IRCv3IsFatalDisconnectErrorMessage(message, &fatalReason)) {
+		[self _haltAutoReconnectForFatalReason:(fatalReason ?: @"server rejected connection")];
 	}
 
 	[self printError:message asCommand:m.command];
@@ -9216,15 +9573,19 @@ completionBlock:completionBlock];
 		if (event.hasTimestamp) {
 			IRCChannel *channel = [self findChannel:event.target];
 
-			if (channel != nil && channel.isUnread) {
+			if (channel != nil) {
 				NSTimeInterval latestTimestamp = channel.lastLine.receivedAt.timeIntervalSince1970;
 
 				if ([self.readMarkerTracker shouldClearLocalUnreadForTarget:channel.name
 												latestLocalMessageTimestamp:latestTimestamp])
 				{
-					[channel resetState];
-					[mainWindow() reloadTreeItem:channel];
-					[TVCDockIcon updateDockIcon];
+					if (channel.isUnread) {
+						[channel resetState];
+						[mainWindow() reloadTreeItem:channel];
+						[TVCDockIcon updateDockIcon];
+					}
+
+					[sharedNotificationController() dismissNotificationsForChannel:channel onClient:self];
 				}
 			}
 		}
@@ -9984,6 +10345,12 @@ completionBlock:completionBlock];
 
 	[self.capabilityNegotiator recordAdvertisedToken:token];
 
+	if (IRCv3IsCapabilityDisabled(token.name, self.config.disabledCapabilities)) {
+		LogToConsoleDebug("Ignoring IRCv3 capability '%{public}@' because it is excluded for this server", token.name);
+
+		return;
+	}
+
 	/* IRCv3 STS is policy-only (never sent via CAP REQ). */
 	if ([token.name isEqualToStringIgnoringCase:@"sts"]) {
 		[self processAdvertisedSTSCapability:token];
@@ -10478,6 +10845,7 @@ completionBlock:completionBlock];
 
 	/* Manage properties */
 	self.isLoggedIn = YES;
+	[self.reconnectPolicy resetForSuccessfulConnection];
 	self.stsUpgradeAttemptedHost = nil;
 	self.multilineLimits = nil;
 	self.multilineCapabilityName = nil;
@@ -10530,6 +10898,9 @@ completionBlock:completionBlock];
 			[mainWindow() reloadTreeItem:c];
 		}
 	}
+
+	[self _syncPrimaryNicknameReclaimMonitorIfNeeded];
+	[self _syncMonitorsForOpenPrivateMessageQueries];
 
 	[mainWindow() reloadTreeItem:self];
 
@@ -10620,6 +10991,11 @@ completionBlock:completionBlock];
 			NSString *configuration = [params componentsJoinedByString:@" "];
 
 			[self.supportInfo processConfigurationData:configuration];
+
+			if (self.isLoggedIn) {
+				[self _syncPrimaryNicknameReclaimMonitorIfNeeded];
+				[self _syncMonitorsForOpenPrivateMessageQueries];
+			}
 
 			if (printMessage) {
 				NSString *configurationFormatted = self.supportInfo.stringValueForLastUpdate;
@@ -11923,6 +12299,36 @@ completionBlock:completionBlock];
 					nickname = changedUser;
 				}
 
+				if (reply.online == NO) {
+					[self _attemptPrimaryNicknameReclaimForFreedNickname:nickname];
+				}
+
+				IRCChannel *queryChannel = [self findChannel:nickname];
+
+				if (queryChannel != nil && queryChannel.isPrivateMessage) {
+					NSString *lowerNick = nickname.lowercaseString;
+					NSNumber *previousOnline = self.queryOnlineStatusByNickname[lowerNick];
+					self.queryOnlineStatusByNickname[lowerNick] = @(reply.online);
+
+					if (reply.online == NO && (previousOnline == nil || previousOnline.boolValue == YES)) {
+						if (queryChannel.isActive) {
+							[queryChannel deactivate];
+							[mainWindow() reloadTreeItem:queryChannel];
+						}
+
+						[self printDebugInformation:[NSString stringWithFormat:@"%@ is currently offline.", nickname]
+										  inChannel:queryChannel];
+					} else if (reply.online && previousOnline != nil && previousOnline.boolValue == NO) {
+						if (queryChannel.isActive == NO) {
+							[queryChannel activate];
+							[mainWindow() reloadTreeItem:queryChannel];
+						}
+
+						[self printDebugInformation:[NSString stringWithFormat:@"%@ is back online.", nickname]
+										  inChannel:queryChannel];
+					}
+				}
+
 				IRCAddressBookEntry *addressBookEntry =	[self findUserTrackingAddressBookEntryForNickname:nickname];
 
 				if (addressBookEntry == nil) {
@@ -12093,6 +12499,12 @@ completionBlock:completionBlock];
 				[self resumeCapabilityNegotiation];
 			}
 
+			NSString *fatalSaslReason = nil;
+
+			if (IRCv3IsFatalAuthOrBanNumeric((NSUInteger)numeric, &fatalSaslReason)) {
+				[self _haltAutoReconnectForFatalReason:(fatalSaslReason ?: @"SASL account locked")];
+			}
+
 			break;
 		}
 		default:
@@ -12128,6 +12540,11 @@ completionBlock:completionBlock];
 	NSParameterAssert(m != nil);
 
 	NSUInteger numeric = m.commandNumeric;
+	NSString *fatalReason = nil;
+
+	if (IRCv3IsFatalAuthOrBanNumeric(numeric, &fatalReason)) {
+		[self _haltAutoReconnectForFatalReason:(fatalReason ?: @"authentication or server ban error")];
+	}
 
 	BOOL printMessage = [self postReceivedMessage:m];
 
@@ -12294,6 +12711,8 @@ completionBlock:completionBlock];
 	if (self.isConnected == NO || self.isLoggedIn) {
 		return;
 	}
+
+	self.wantsPrimaryNicknameReclaim = YES;
 
 	NSArray *alternateNicknames = self.config.alternateNicknames;
 
@@ -12661,11 +13080,27 @@ completionBlock:completionBlock];
 		return;
 	}
 
+	if (self.reconnectPolicy.suppressedDueToFatalError) {
+		LogToConsoleDebug("Suppressing reconnect timer due to fatal error: %{public}@",
+			(self.reconnectPolicy.fatalErrorReason ?: @"unknown"));
+
+		return;
+	}
+
 	if (self.reconnectTimer.timerIsActive) {
 		return;
 	}
 
-	[self.reconnectTimer start:_reconnectInterval onRepeat:YES];
+	NSTimeInterval delay = [self.reconnectPolicy nextDelayForReconnectAttempt];
+
+	if (delay <= 0.0) {
+		return;
+	}
+
+	LogToConsoleDebug("Scheduling reconnect attempt %lu in %.0f seconds",
+		(unsigned long)self.reconnectPolicy.attemptCount, delay);
+
+	[self.reconnectTimer start:delay onRepeat:NO];
 }
 
 - (void)stopReconnectTimer
@@ -12683,7 +13118,218 @@ completionBlock:completionBlock];
 		return;
 	}
 
+	if ([XRSystemInformation systemIsSleeping]) {
+		LogToConsoleInfo("Deferring reconnect attempt until system wakes from sleep");
+
+		[self.reconnectPolicy markReconnectDeferredForSleep];
+
+		return;
+	}
+
 	[self connect:IRCClientConnectModeReconnect];
+}
+
+- (BOOL)hasPendingReconnectAfterWake
+{
+	return self.reconnectPolicy.hasPendingReconnectAfterWake;
+}
+
+- (void)resumePendingReconnectAfterWakeWithDelay:(NSTimeInterval)staggerDelay
+{
+	NSTimeInterval wakeDelay = [self.reconnectPolicy consumeWakeDelayIfPending];
+
+	if (wakeDelay <= 0.0 || self.isConnecting || self.isConnected || self.isTerminating) {
+		return;
+	}
+
+	NSTimeInterval totalDelay = wakeDelay + MAX(0.0, staggerDelay);
+
+	[self printDebugInformationToConsole:[NSString stringWithFormat:@"Resuming reconnect in %.0f seconds after system wake.", totalDelay]];
+
+	[self performSelectorInCommonModes:@selector(autoConnectAfterWakeUpPerformConnect)
+							withObject:nil
+							afterDelay:totalDelay];
+}
+
+#pragma mark -
+#pragma mark Primary Nickname Reclaim & Query MONITOR Helpers
+
+- (BOOL)_nicknameIsOtherwiseMonitored:(NSString *)nickname
+{
+	if (nickname.length == 0) {
+		return NO;
+	}
+
+	if ([self findUserTrackingAddressBookEntryForNickname:nickname] != nil) {
+		return YES;
+	}
+
+	if ([self.monitoredQueryNicknames containsObject:nickname.lowercaseString]) {
+		return YES;
+	}
+
+	return NO;
+}
+
+- (void)_unmonitorReclaimNicknameIfUnused
+{
+	NSString *monitoredNick = self.reclaimMonitoredNickname;
+
+	if (monitoredNick.length == 0) {
+		return;
+	}
+
+	self.reclaimMonitoredNickname = nil;
+
+	if (self.isConnected &&
+		self.supportsMonitorTracking &&
+		self.monitorTrackingSuspended == NO &&
+		[self _nicknameIsOtherwiseMonitored:monitoredNick] == NO)
+	{
+		[self send:@"MONITOR", @"-", monitoredNick, nil];
+	}
+}
+
+- (void)_syncPrimaryNicknameReclaimMonitorIfNeeded
+{
+	if (self.isLoggedIn == NO || self.wantsPrimaryNicknameReclaim == NO) {
+		return;
+	}
+
+	NSString *primaryNickname = self.config.nickname;
+
+	if (primaryNickname.length == 0 || [self nicknameIsMyself:primaryNickname]) {
+		self.wantsPrimaryNicknameReclaim = NO;
+		[self _unmonitorReclaimNicknameIfUnused];
+
+		return;
+	}
+
+	if (self.supportsMonitorTracking == NO || self.monitorTrackingSuspended) {
+		return;
+	}
+
+	if ([self.reclaimMonitoredNickname isEqualToStringIgnoringCase:primaryNickname]) {
+		return;
+	}
+
+	NSUInteger maxTargets = self.supportInfo.maximumMonitorTargets;
+	NSUInteger currentTargets = self.trackedUsers.trackedUsers.count + self.monitoredQueryNicknames.count;
+
+	if (maxTargets > 0 && currentTargets >= maxTargets) {
+		return;
+	}
+
+	[self _unmonitorReclaimNicknameIfUnused];
+
+	self.reclaimMonitoredNickname = primaryNickname;
+
+	if ([self _nicknameIsOtherwiseMonitored:primaryNickname] == NO) {
+		[self send:@"MONITOR", @"+", primaryNickname, nil];
+	}
+}
+
+- (void)_attemptPrimaryNicknameReclaimForFreedNickname:(NSString *)freedNickname
+{
+	if (self.isLoggedIn == NO || self.wantsPrimaryNicknameReclaim == NO || freedNickname.length == 0) {
+		return;
+	}
+
+	NSString *primaryNickname = self.config.nickname;
+
+	if (primaryNickname.length == 0 || [self nicknameIsMyself:primaryNickname]) {
+		self.wantsPrimaryNicknameReclaim = NO;
+		[self _unmonitorReclaimNicknameIfUnused];
+
+		return;
+	}
+
+	if ([freedNickname isEqualToStringIgnoringCase:primaryNickname]) {
+		[self printDebugInformationToConsole:[NSString stringWithFormat:@"Primary nickname '%@' is available; attempting to reclaim it.", primaryNickname]];
+
+		[self changeNickname:primaryNickname];
+	}
+}
+
+- (void)_monitorNicknameForPrivateMessageQuery:(IRCChannel *)query
+{
+	if (self.isLoggedIn == NO ||
+		query.isPrivateMessage == NO ||
+		self.supportsMonitorTracking == NO ||
+		self.monitorTrackingSuspended)
+	{
+		return;
+	}
+
+	NSString *nickname = query.name;
+
+	if (nickname.length == 0 || [self stringIsNickname:nickname] == NO || [self nicknameIsMyself:nickname]) {
+		return;
+	}
+
+	NSString *lowerNick = nickname.lowercaseString;
+
+	if ([self.monitoredQueryNicknames containsObject:lowerNick]) {
+		return;
+	}
+
+	NSUInteger maxTargets = self.supportInfo.maximumMonitorTargets;
+	NSUInteger currentTargets =
+		self.trackedUsers.trackedUsers.count +
+		self.monitoredQueryNicknames.count +
+		((self.reclaimMonitoredNickname.length > 0) ? 1 : 0);
+
+	if (maxTargets > 0 && currentTargets >= maxTargets) {
+		return;
+	}
+
+	[self.monitoredQueryNicknames addObject:lowerNick];
+
+	if ([self findUserTrackingAddressBookEntryForNickname:nickname] == nil &&
+		[self.reclaimMonitoredNickname isEqualToStringIgnoringCase:nickname] == NO)
+	{
+		[self send:@"MONITOR", @"+", nickname, nil];
+	}
+}
+
+- (void)_unmonitorNicknameForPrivateMessageQuery:(IRCChannel *)query
+{
+	if (query.isPrivateMessage == NO || query.name.length == 0) {
+		return;
+	}
+
+	NSString *nickname = query.name;
+	NSString *lowerNick = nickname.lowercaseString;
+
+	[self.queryOnlineStatusByNickname removeObjectForKey:lowerNick];
+
+	if ([self.monitoredQueryNicknames containsObject:lowerNick] == NO) {
+		return;
+	}
+
+	[self.monitoredQueryNicknames removeObject:lowerNick];
+
+	if (self.isConnected &&
+		self.supportsMonitorTracking &&
+		self.monitorTrackingSuspended == NO &&
+		[self findUserTrackingAddressBookEntryForNickname:nickname] == NO &&
+		[self.reclaimMonitoredNickname isEqualToStringIgnoringCase:nickname] == NO)
+	{
+		[self send:@"MONITOR", @"-", nickname, nil];
+	}
+}
+
+- (void)_syncMonitorsForOpenPrivateMessageQueries
+{
+	if (self.isLoggedIn == NO || self.supportsMonitorTracking == NO || self.monitorTrackingSuspended) {
+		return;
+	}
+
+	for (IRCChannel *channel in self.channelList) {
+		if (channel.isPrivateMessage) {
+			[self _monitorNicknameForPrivateMessageQuery:channel];
+		}
+	}
 }
 
 - (void)startRetryTimer
@@ -13044,7 +13690,16 @@ completionBlock:completionBlock];
 	if ([XRSystemInformation systemIsSleeping]) {
 		LogToConsoleInfo("Refusing to connect because system is sleeping");
 
+		if (connectMode == IRCClientConnectModeReconnect) {
+			[self.reconnectPolicy markReconnectDeferredForSleep];
+			[self stopReconnectTimer];
+		}
+
 		return;
+	}
+
+	if (connectMode == IRCClientConnectModeNormal) {
+		[self.reconnectPolicy resetForManualConnect];
 	}
 
 	/* Do we have somewhere to connect to? */
@@ -13296,9 +13951,10 @@ completionBlock:completionBlock];
 
 	if (self.stsUpgradeInProgress == NO) {
 		self.stsUpgradeAttemptedHost = nil;
+	}
+
 	self.multilineLimits = nil;
 	self.multilineCapabilityName = nil;
-	}
 
 	[RZNotificationCenter() postNotificationName:IRCClientWillDisconnectNotification object:self];
 
@@ -15414,6 +16070,19 @@ present_error:
 
 					[channel.viewController updateReactions:payload
 									   forMessageIdentifier:reactionEvent.messageIdentifier];
+
+					if ([self nicknameIsMyself:reactionEvent.senderNickname] == NO &&
+						[self.ownMessageTracker isOwnMessageIdentifier:reactionEvent.messageIdentifier forTarget:targetName] &&
+						[self isSafeToPostNotificationForMessage:message inChannel:channel])
+					{
+						NSString *reactionText = [NSString stringWithFormat:@"reacted %@ to your message", reactionEvent.reaction];
+
+						[self notifyText:TXNotificationTypeHighlight
+								lineType:TVCLogLineTypeAction
+								  target:channel
+								nickname:reactionEvent.senderNickname
+									text:reactionText];
+					}
 				}
 			}
 		}

@@ -322,10 +322,38 @@ FOUNDATION_EXPORT BOOL IRCv3ParseReactSlashCommandArguments(NSString * _Nullable
 @property (readonly, copy) NSString *messageIdentifier;
 @property (readonly, copy, nullable) NSString *senderNickname;
 @property (readonly, copy, nullable) NSString *messagePreview;
+@property (readonly) NSTimeInterval messageTimestamp;
 
 + (nullable instancetype)draftWithMessageIdentifier:(NSString *)messageIdentifier
 									 senderNickname:(nullable NSString *)senderNickname
 									 messagePreview:(nullable NSString *)messagePreview;
+
++ (nullable instancetype)draftWithMessageIdentifier:(NSString *)messageIdentifier
+									 senderNickname:(nullable NSString *)senderNickname
+									 messagePreview:(nullable NSString *)messagePreview
+								   messageTimestamp:(NSTimeInterval)messageTimestamp;
+@end
+
+/* Formats a compact relative age ("5m ago", "2h ago", "3d ago") for a quoted message.
+ * Returns nil for invalid timestamps or messages younger than 60 seconds.
+ * Sets *outIsStale to YES when the message is at least 1 hour old. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3FormatRelativeMessageAge(NSTimeInterval messageTimestamp,
+																	 NSTimeInterval nowTimestamp,
+																	 BOOL * _Nullable outIsStale);
+
+FOUNDATION_EXPORT NSUInteger const IRCv3OwnMessageTrackerDefaultCapacityPerTarget;
+
+@interface IRCv3OwnMessageTracker : NSObject
+@property (readonly) NSUInteger capacityPerTarget;
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacityPerTarget NS_DESIGNATED_INITIALIZER;
+
+- (void)recordOwnMessageIdentifier:(nullable NSString *)messageIdentifier
+						 forTarget:(nullable NSString *)targetName;
+- (BOOL)isOwnMessageIdentifier:(nullable NSString *)messageIdentifier
+					 forTarget:(nullable NSString *)targetName;
+- (void)clearTarget:(nullable NSString *)targetName;
+- (void)resetAll;
 @end
 
 @interface IRCv3ReactionEvent : NSObject
@@ -493,5 +521,76 @@ FOUNDATION_EXPORT NSArray<NSString *> * _Nullable IRCv3MultilineBatchWireLines(N
 																			   NSArray<IRCv3MultilineBatchLine *> *lines,
 																			   NSDictionary<NSString *, NSString *> * _Nullable batchTags,
 																			   NSString *concatTagKey);
+
+#pragma mark - Per-Server Disabled Capabilities
+
+/* Normalizes a capability token by trimming whitespace, stripping leading CAP modifiers
+ * (-, ~, =), stripping any =value suffix, and lowercasing. Returns nil if invalid. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3NormalizeCapabilityName(NSString * _Nullable capabilityName);
+
+/* Returns a deduplicated array of normalized capability names preserving order. */
+FOUNDATION_EXPORT NSArray<NSString *> *IRCv3NormalizedDisabledCapabilities(NSArray<NSString *> * _Nullable rawCapabilities);
+
+/* Checks whether capabilityName is excluded by disabledCapabilities (case-insensitive,
+ * matching draft/<cap> and <cap> equivalently). */
+FOUNDATION_EXPORT BOOL IRCv3IsCapabilityDisabled(NSString * _Nullable capabilityName,
+												 NSArray<NSString *> * _Nullable disabledCapabilities);
+
+#pragma mark - Wake-Aware Exponential Reconnect Policy
+
+FOUNDATION_EXPORT NSTimeInterval const IRCv3ReconnectInitialInterval;
+FOUNDATION_EXPORT NSTimeInterval const IRCv3ReconnectMaximumInterval;
+FOUNDATION_EXPORT NSTimeInterval const IRCv3ReconnectPostWakeDelay;
+
+/* Classifies IRC numerics that indicate permanent auth rejection or server bans. */
+FOUNDATION_EXPORT BOOL IRCv3IsFatalAuthOrBanNumeric(NSUInteger numeric,
+													 NSString * _Nullable * _Nullable outReason);
+
+/* Classifies IRC ERROR closing-link messages that should halt auto-reconnect. */
+FOUNDATION_EXPORT BOOL IRCv3IsFatalDisconnectErrorMessage(NSString * _Nullable errorMessage,
+														  NSString * _Nullable * _Nullable outReason);
+
+@interface IRCv3ReconnectPolicy : NSObject
+@property (readonly) NSUInteger attemptCount;
+@property (readonly) NSTimeInterval currentInterval;
+@property (readonly) BOOL hasPendingReconnectAfterWake;
+@property (readonly) BOOL suppressedDueToFatalError;
+@property (readonly, copy, nullable) NSString *fatalErrorReason;
+
+- (NSTimeInterval)nextDelayForReconnectAttempt;
+- (void)markReconnectDeferredForSleep;
+- (NSTimeInterval)consumeWakeDelayIfPending;
+- (void)markFatalErrorWithReason:(NSString *)reason;
+- (void)resetForSuccessfulConnection;
+- (void)resetForManualConnect;
+@end
+
+#pragma mark - Offline Unsent Message Store
+
+FOUNDATION_EXPORT NSUInteger const IRCv3UnsentMessageStoreDefaultCapacity;
+
+@interface IRCv3UnsentMessageRecord : NSObject
+@property (readonly, copy) NSString *token;
+@property (readonly, copy) NSString *targetName;
+@property (readonly, copy) NSString *text;
+@property (readonly) NSUInteger commandTag;
+@property (readonly, copy, nullable) NSString *replyToMessageIdentifier;
+@property (readonly) NSTimeInterval createdAt;
+@end
+
+@interface IRCv3UnsentMessageStore : NSObject
+@property (readonly) NSUInteger capacity;
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity NS_DESIGNATED_INITIALIZER;
+
+- (nullable NSString *)storeMessageText:(NSString *)text
+							 targetName:(NSString *)targetName
+							 commandTag:(NSUInteger)commandTag
+			   replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier;
+- (nullable IRCv3UnsentMessageRecord *)recordForToken:(nullable NSString *)token;
+- (nullable IRCv3UnsentMessageRecord *)consumeRecordForToken:(nullable NSString *)token;
+- (void)removeRecordsForTarget:(nullable NSString *)targetName;
+- (void)resetAll;
+@end
 
 NS_ASSUME_NONNULL_END

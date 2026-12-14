@@ -99,6 +99,7 @@ typedef NS_OPTIONS(NSUInteger, TVCMainWindowMouseLocation) {
 - (void)updateChannelViewArrangement;
 
 - (void)redirectKeyDown:(NSEvent *)e;
+- (void)exitMessageKeyboardNavigationAndFocusInput:(BOOL)focusInput notifyWebView:(BOOL)notifyWebView;
 
 - (void)inputText:(id)string asCommand:(IRCRemoteCommand)command;
 

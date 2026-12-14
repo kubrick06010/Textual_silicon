@@ -45,11 +45,13 @@
 #import "TPCResourceManager.h"
 #import "TPCThemeController.h"
 #import "TPCTheme.h"
+#import "TXAppearance.h"
 #import "TPCPreferencesLocalPrivate.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 NSString * const TPCPreferencesThemeNameDefaultsKey	= @"Theme -> Name";
+NSString * const TPCPreferencesThemeDarkAppearanceNameDefaultsKey = @"Theme -> Dark Appearance Name";
 
 NSString * const TPCPreferencesThemeFontNameDefaultsKey	= @"Theme -> Font Name";
 NSString * const TPCPreferencesThemeFontSizeDefaultsKey	= @"Theme -> Font Size";
@@ -595,6 +597,33 @@ NSUInteger const TPCPreferencesDictionaryVersion = 602;
 + (NSString *)themeName
 {
 	return [RZUserDefaults() objectForKey:TPCPreferencesThemeNameDefaultsKey];
+}
+
++ (NSString *)themeNameForDarkAppearance
+{
+	NSString *value = [RZUserDefaults() stringForKey:TPCPreferencesThemeDarkAppearanceNameDefaultsKey];
+
+	return (value.trim ?: @"");
+}
+
++ (void)setThemeNameForDarkAppearance:(nullable NSString *)value
+{
+	NSString *normalized = (value.trim ?: @"");
+
+	[RZUserDefaults() setObject:normalized forKey:TPCPreferencesThemeDarkAppearanceNameDefaultsKey];
+}
+
++ (NSString *)effectiveThemeName
+{
+	if ([TXSharedApplication sharedAppearance].properties.isDarkAppearance) {
+		NSString *darkThemeName = [self themeNameForDarkAppearance];
+
+		if (darkThemeName.length > 0) {
+			return darkThemeName;
+		}
+	}
+
+	return [self themeName];
 }
 
 + (void)setThemeName:(NSString *)value

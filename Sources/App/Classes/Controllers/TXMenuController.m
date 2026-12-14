@@ -1283,6 +1283,23 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 }
 
+- (void)searchCurrentViewForString:(nullable NSString *)searchPhrase
+{
+	NSString *trimmed = searchPhrase.trim;
+
+	if (trimmed.length == 0) {
+		[self _showFindPromptOpenDialog:self];
+
+		return;
+	}
+
+	self.currentSearchPhrase = trimmed;
+
+	TVCLogView *webView = self.selectedViewControllerBackingView;
+
+	[webView findString:trimmed movingForward:YES];
+}
+
 
 #pragma mark -
 #pragma mark Edit

@@ -274,11 +274,21 @@ NSString * const IRCWorldWillDestroyChannelNotification = @"IRCWorldWillDestroyC
 #define _isWakingFromSleep		(afterWakeUp	   && u.config.autoSleepModeDisconnect && u.disconnectType == IRCClientDisconnectModeComputerSleep)
 
 	for (IRCClient *u in self.clientList) {
-		if (_isWakingFromSleep == NO && _isAutoConnecting == NO) {
+		BOOL hasDeferredReconnect = (afterWakeUp && u.hasPendingReconnectAfterWake);
+
+		if (_isWakingFromSleep == NO && _isAutoConnecting == NO && hasDeferredReconnect == NO) {
 			continue;
 		}
 
-		[u autoConnectWithDelay:delay afterWakeUp:afterWakeUp];
+		if (hasDeferredReconnect && _isWakingFromSleep == NO) {
+			NSTimeInterval staggerDelay = (delay > _reconnectAfterWakeupDelay)
+				? (NSTimeInterval)(delay - _reconnectAfterWakeupDelay)
+				: 0.0;
+
+			[u resumePendingReconnectAfterWakeWithDelay:staggerDelay];
+		} else {
+			[u autoConnectWithDelay:delay afterWakeUp:afterWakeUp];
+		}
 
 		delay += _autoConnectDelay;
 	}

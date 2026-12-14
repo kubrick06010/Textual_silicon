@@ -272,6 +272,8 @@
 	<real>12</real>
 	<key>Theme -&gt; Message Presentation Style</key>
 	<integer>0</integer>
+	<key>Theme -&gt; Dark Appearance Name</key>
+	<string></string>
 	<key>Theme -&gt; Name</key>
 	<string>resource:Simplified</string>
 	<key>Theme -&gt; Nickname Format</key>

@@ -53,6 +53,7 @@ TEXTUAL_EXTERN TVCLogRendererConfigurationAttribute const TVCLogRendererConfigur
 TEXTUAL_EXTERN TVCLogRendererConfigurationAttribute const TVCLogRendererConfigurationHighlightKeywordsAttribute; // NSArray<NSString *>
 TEXTUAL_EXTERN TVCLogRendererConfigurationAttribute const TVCLogRendererConfigurationExcludedKeywordsAttribute; // NSArray<NSString *>
 TEXTUAL_EXTERN TVCLogRendererConfigurationAttribute const TVCLogRendererConfigurationDoNotEscapeBodyAttribute; // BOOL
+TEXTUAL_EXTERN TVCLogRendererConfigurationAttribute const TVCLogRendererConfigurationForceHighlightAttribute; // BOOL
 
 /* These properties apply to attributed strings */
 TEXTUAL_EXTERN TVCLogRendererConfigurationAttribute const TVCLogRendererConfigurationAttributedStringPreferredFontAttribute; // NSFont

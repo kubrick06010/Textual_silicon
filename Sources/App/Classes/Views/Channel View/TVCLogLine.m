@@ -426,6 +426,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 	object->_messageBody = self->_messageBody;
 	object->_messageIdentifier = self->_messageIdentifier;
 	object->_replyToMessageIdentifier = self->_replyToMessageIdentifier;
+	object->_unsentToken = self->_unsentToken;
 	object->_nickname = self->_nickname;
 	object->_nicknameColorStyle = self->_nicknameColorStyle;
 
@@ -459,6 +460,7 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 @dynamic messageBody;
 @dynamic messageIdentifier;
 @dynamic replyToMessageIdentifier;
+@dynamic unsentToken;
 @dynamic nickname;
 @dynamic receivedAt;
 
@@ -545,6 +547,13 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 {
 	if (self->_replyToMessageIdentifier != replyToMessageIdentifier) {
 		self->_replyToMessageIdentifier = [replyToMessageIdentifier copy];
+	}
+}
+
+- (void)setUnsentToken:(nullable NSString *)unsentToken
+{
+	if (self->_unsentToken != unsentToken) {
+		self->_unsentToken = [unsentToken copy];
 	}
 }
 

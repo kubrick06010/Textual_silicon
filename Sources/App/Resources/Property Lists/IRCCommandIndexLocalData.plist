@@ -171,6 +171,15 @@
 		<key>indexValue</key>
 		<integer>5016</integer>
 	</dict>
+	<key>darkstyle</key>
+	<dict>
+		<key>developerModeOnly</key>
+		<false/>
+		<key>indexValue</key>
+		<integer>5123</integer>
+		<key>arguments</key>
+		<string>[style | list | clear]</string>
+	</dict>
 	<key>dcc</key>
 	<dict>
 		<key>developerModeOnly</key>
@@ -672,6 +681,15 @@
 		<integer>5121</integer>
 		<key>arguments</key>
 		<string>&lt;msgid&gt; &lt;message&gt;</string>
+	</dict>
+	<key>search</key>
+	<dict>
+		<key>developerModeOnly</key>
+		<false/>
+		<key>indexValue</key>
+		<integer>5122</integer>
+		<key>arguments</key>
+		<string>[query]</string>
 	</dict>
 	<key>server</key>
 	<dict>

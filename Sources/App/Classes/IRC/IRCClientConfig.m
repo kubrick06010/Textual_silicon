@@ -44,6 +44,7 @@
 #import "IRCHighlightMatchCondition.h"
 #import "IRCNetworkList.h"
 #import "IRCServerPrivate.h"
+#import "IRCv3Core.h"
 #import "TPCPreferencesLocal.h"
 #import "TLOLocalization.h"
 #import "IRCClientConfigInternal.h"
@@ -85,6 +86,7 @@ NS_ASSUME_NONNULL_BEGIN
 	defaults[@"cachedLastServerTimeCapabilityReceivedAtTimestamp"] = @(0);
 	defaults[@"cipherSuites"] = @(RCMCipherSuiteCollectionDefault);
 	defaults[@"connectionName"] = TXTLS(@"BasicLanguage[vfu-c0]");
+	defaults[@"disabledCapabilities"] = @[];
 	defaults[@"fallbackEncoding"] = @(TXDefaultFallbackStringEncoding);
 	defaults[@"floodControlDelayTimerInterval"] = @(IRCConnectionConfigFloodControlDefaultDelayInterval);
 	defaults[@"floodControlMaximumMessages"] = @(IRCConnectionConfigFloodControlDefaultMessageCount);
@@ -133,6 +135,7 @@ NS_ASSUME_NONNULL_BEGIN
 	SetVariableIfNil(self->_serverList, @[])
 
 	SetVariableIfNil(self->_alternateNicknames, @[])
+	SetVariableIfNil(self->_disabledCapabilities, @[])
 
 	SetVariableIfNil(self->_loginCommands, @[])
 
@@ -293,6 +296,10 @@ NS_ASSUME_NONNULL_BEGIN
 	[defaultsMutable assignUnsignedIntegerTo:&self->_dictionaryVersion forKey:@"dictionaryVersion"];
 
 	[defaultsMutable assignArrayTo:&self->_alternateNicknames forKey:@"alternateNicknames"];
+	[defaultsMutable assignArrayTo:&self->_disabledCapabilities forKey:@"disabledCapabilities"];
+	if (self->_disabledCapabilities != nil) {
+		self->_disabledCapabilities = IRCv3NormalizedDisabledCapabilities(self->_disabledCapabilities);
+	}
 	[defaultsMutable assignArrayTo:&self->_loginCommands forKey:@"onConnectCommands"];
 
 	[defaultsMutable assignBoolTo:&self->_autoConnect forKey:@"autoConnect"];
@@ -694,6 +701,7 @@ TEXTUAL_IGNORE_DEPRECATION_END
 	[dic maybeSetObject:self.alternateNicknames forKey:@"alternateNicknames"];
 	[dic maybeSetObject:self.awayNickname forKey:@"awayNickname"];
 	[dic maybeSetObject:self.connectionName forKey:@"connectionName"];
+	[dic maybeSetObject:self.disabledCapabilities forKey:@"disabledCapabilities"];
 	[dic maybeSetObject:self.loginCommands forKey:@"onConnectCommands"];
 	[dic maybeSetObject:self.nickname forKey:@"nickname"];
 	[dic maybeSetObject:self.normalLeavingComment forKey:@"normalLeavingComment"];
@@ -1004,6 +1012,7 @@ TEXTUAL_IGNORE_DEPRECATION_END
 @dynamic cipherSuites;
 @dynamic connectionName;
 @dynamic connectionPrefersIPv4;
+@dynamic disabledCapabilities;
 @dynamic fallbackEncoding;
 @dynamic floodControlDelayTimerInterval;
 @dynamic floodControlMaximumMessages;
@@ -1240,6 +1249,17 @@ TEXTUAL_IGNORE_DEPRECATION_END
 
 	if (self->_alternateNicknames != alternateNicknames) {
 		self->_alternateNicknames = [alternateNicknames copy];
+	}
+}
+
+- (void)setDisabledCapabilities:(NSArray<NSString *> *)disabledCapabilities
+{
+	NSParameterAssert(disabledCapabilities != nil);
+
+	NSArray<NSString *> *normalized = IRCv3NormalizedDisabledCapabilities(disabledCapabilities);
+
+	if ([self->_disabledCapabilities isEqualToArray:normalized] == NO) {
+		self->_disabledCapabilities = normalized;
 	}
 }
 

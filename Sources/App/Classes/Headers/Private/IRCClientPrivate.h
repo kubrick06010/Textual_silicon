@@ -98,6 +98,8 @@ enum : NSUInteger {
 - (void)noteReachabilityChanged:(BOOL)reachable;
 
 - (void)autoConnectWithDelay:(NSUInteger)delay afterWakeUp:(BOOL)afterWakeUp;
+- (BOOL)hasPendingReconnectAfterWake;
+- (void)resumePendingReconnectAfterWakeWithDelay:(NSTimeInterval)delay;
 
 - (void)postEventToViewController:(NSString *)eventToken;
 - (void)postEventToViewController:(NSString *)eventToken forChannel:(IRCChannel *)channel;
@@ -183,6 +185,9 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier;
 - (NSArray<NSDictionary<NSString *, id> *> *)serializedReactionsForMessageIdentifier:(NSString *)messageIdentifier
 																		  inChannel:(IRCChannel *)channel;
 - (NSArray<NSString *> *)trackedReactionMessageIdentifiersInChannel:(IRCChannel *)channel;
+
+/* Offline unsent message resend helper */
+- (void)resendUnsentMessageWithToken:(NSString *)token inChannel:(IRCChannel *)channel;
 @end
 
 NS_ASSUME_NONNULL_END

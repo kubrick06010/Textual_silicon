@@ -78,6 +78,9 @@ of an error.
 
 Use the application menus as the authoritative source for the shortcuts enabled by the current build. macOS menu titles and configured key equivalents take precedence over a copied shortcut list. Report a shortcut conflict with the affected menu title and macOS version.
 
+- **`⌘1`–`⌘9`:** Jump directly to the first through ninth channel or private message listed in the sidebar.
+- **`⌥↑` (IRCv3 message focus):** Enter keyboard message navigation on the latest message in the active channel or query, move with `↑`/`↓`, press `R` to reply, `E` to react (`←`/`→` and `Return` to pick an emoji), or `Esc` / start typing to return to the input field.
+
 ## Text formatting
 
 IRC formatting is interpreted by the server and by the active style. Test formatting in a low-risk channel before relying on it for moderation or automation, and remember that different clients may render the same formatting differently.
@@ -97,13 +100,24 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
   - **`SASL SCRAM-SHA-256` (RFC 7677):** when a server advertises `SCRAM-SHA-256` in `sasl=...` and you authenticate with a password, Textual Silicon automatically prefers `SCRAM-SHA-256` over `PLAIN` so your password is never transmitted in plaintext (falling back to `PLAIN` if needed; client certificates still prefer `EXTERNAL`).
   - **`sts` (Strict Transport Security):** when connecting in plaintext to a server advertising `sts=port=...`, Textual Silicon aborts registration before sending credentials and upgrades immediately to TLS with certificate validation. Policies received over TLS (`sts=duration=...`) are cached locally per host and cleared automatically if the server advertises `duration=0`.
 - **User identity and metadata:** `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot` (`BOT=` ISUPPORT and `@bot`), `extended-monitor`, and opt-in `echo-message` (disabled by default).
-- **History and read synchronization:** `draft/chathistory` (`/chathistory [limit | latest | before | after | around | between | targets] ...`) with desktop-notification suppression during history batches, and bidirectional `draft/read-marker` (`MARKREAD`) synchronization across devices.
-- **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message (or right-click it) to **Reply** or **React** without typing message IDs:
-  - Selecting **Reply** opens a reply bar above the message input showing the referenced author and snippet; press **Return** to send the reply with `@+reply=<msgid>`, click the bar to jump back to the original message, or press **Escape** / click **✕** to cancel. Pending replies are kept per channel or query.
+- **History and read synchronization:** `draft/chathistory` (`/chathistory [limit | latest | before | after | around | between | targets] ...`) with desktop-notification suppression during history batches, and bidirectional `draft/read-marker` (`MARKREAD`) synchronization across devices (including automatically dismissing delivered macOS Notification Center alerts for channels marked read elsewhere).
+- **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message to show an inline action bar right after the message text (with **Reply**, 1-click quick reactions `👍 ❤️ 😂`, and `☺+` for more emojis), right-click it, `⌥+click` (or double-click the empty trailing space on a line) to reply immediately, or press `⌥↑` to navigate messages from the keyboard (`↑`/`↓`, `R` to reply, `E` to react, `Esc` to return):
+  - Selecting **Reply** opens a reply bar above the message input showing the referenced author, snippet, and relative message age (highlighted in orange when quoting a message older than one hour). Press **Return** to send the reply with `@+reply=<msgid>`, click the bar to jump back to the original message, or press **Escape** / click **✕** to cancel. Pending replies are kept per channel or query.
+  - Incoming `@+reply=` messages targeting one of your own recent messages automatically trigger a highlight, and incoming reactions to your messages trigger a highlight notification (suppressed during `chathistory` replay).
   - Selecting **React** (or clicking an existing reaction pill) sends an IRCv3 `TAGMSG` with `+draft/react` and `+reply` and updates compact reaction pills under the target message without adding noise to plain-text logs.
   - Power users and scripts can also use `/reply <msgid> <message>` and `/react <msgid> <emoji>`.
   - On legacy servers without `message-tags`, reply and reaction controls stay hidden automatically.
 - **Native multi-line messages (`draft/multiline`):** on servers advertising `draft/multiline` (`max-bytes` / `max-lines`), incoming multi-line batches render as a single entry with line breaks and blank lines preserved, and outgoing multi-line pastes within the server's limits are sent atomically in a single `BATCH` (with automatic `draft/multiline-concat` splitting for long lines and graceful fallback to traditional line-by-line sending when limits are exceeded or OTR encryption is active).
+- **Per-server capability exclusions:** use `/cap ignore <capability>`, `/cap unignore <capability>`, and `/cap ignored` to exclude specific IRCv3 capabilities on an individual server (persisted per server configuration; applied on reconnect).
+
+## Reliability and macOS productivity
+
+- **Wake-aware reconnection and backoff:** automatic reconnection uses progressive exponential backoff (20 s up to 5 minutes), defers timers that fire while your Mac is sleeping until ~8 seconds after wake, and stops automatically on fatal authentication rejections or server bans (`464`, `465`, `902`, K-line/G-line/flood errors) until you manually reconnect.
+- **Primary nickname reclaim and query status:** if your configured primary nickname is taken during login (`433`), Textual Silicon watches for it via `MONITOR`, `QUIT`, and `NICK` and reclaims it automatically once free (cancelled immediately if you manually change nicknames with `/nick`). On servers supporting `MONITOR`, open private message queries also reflect when the other user goes offline or returns online.
+- **Offline messages with inline Resend:** messages typed in a channel or query while disconnected are rendered as **Not sent** with an inline **Resend** action so you can deliver them in one click once reconnected.
+- **Quick search:** run `/search [query]` to search the current conversation (or open the Find prompt when called with no arguments), or right-click any nickname and choose **Search Messages by `<nickname>`**.
+- **Independent dark-mode style:** configure a separate conversation style for macOS Dark Mode using `/darkstyle <style>`, `/darkstyle list`, or `/darkstyle clear` (persisted under `Theme -> Dark Appearance Name`). When set, Textual Silicon switches styles automatically as macOS changes between Light and Dark appearance.
+- **Native macOS Translate:** right-clicking selected text in a conversation preserves macOS's built-in **Translate** menu item alongside **Look Up** and **Search with Google**.
 
 ## Chat encryption
 

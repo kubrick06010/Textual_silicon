@@ -70,6 +70,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (void)setThemeName:(NSString *)value;
 + (void)setThemeNameWithExistenceCheck:(NSString *)value;
++ (void)setThemeNameForDarkAppearance:(nullable NSString *)value;
 
 + (void)setThemeChannelViewFontName:(NSString *)value;
 + (void)setThemeChannelViewFontNameWithExistenceCheck:(NSString *)value;

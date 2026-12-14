@@ -21,6 +21,7 @@
 (function () {
 	"use strict";
 
+	var QUICK_INLINE_REACTIONS = ["\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02"];
 	var QUICK_REACTIONS = ["\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uDC40", "\uD83C\uDF89", "\uD83D\uDE80", "\uD83D\uDD25", "\u2705"];
 	var MAX_SNIPPET_LENGTH = 140;
 	var MAX_CACHED_REACTION_MESSAGES = 512;
@@ -177,7 +178,9 @@
 					if (elementHasClass(child, "senderContainer") ||
 						elementHasClass(child, "silicon-reply-ref") ||
 						elementHasClass(child, "silicon-reactions") ||
+						elementHasClass(child, "silicon-hover-anchor") ||
 						elementHasClass(child, "silicon-hover-actions") ||
+						elementHasClass(child, "silicon-unsent-badge") ||
 						elementHasClass(child, "inlineMediaContainer"))
 					{
 						continue;
@@ -226,11 +229,15 @@
 
 		var body = getMessageBodyContainer(lineElement);
 		var preview = normalizeSnippet(collectVisibleMessageText(body), MAX_SNIPPET_LENGTH);
+		var rawTimestamp = lineElement.getAttribute("data-timestamp");
+		var parsedTimestamp = rawTimestamp ? Number(rawTimestamp) : 0;
+		var timestamp = (isFinite(parsedTimestamp) && parsedTimestamp > 0) ? parsedTimestamp : 0;
 
 		return {
 			messageId: msgId,
 			nickname: nickname,
-			preview: preview
+			preview: preview,
+			timestamp: timestamp
 		};
 	}
 
@@ -275,7 +282,9 @@
 
 					if (elementHasClass(child, "silicon-reply-ref") ||
 						elementHasClass(child, "silicon-reactions") ||
+						elementHasClass(child, "silicon-hover-anchor") ||
 						elementHasClass(child, "silicon-hover-actions") ||
+						elementHasClass(child, "silicon-unsent-badge") ||
 						elementHasClass(child, "senderContainer"))
 					{
 						continue;
@@ -551,6 +560,185 @@
 		lineElement.setAttribute("data-silicon-cc", "1");
 	}
 
+	/* --- DOM transform: Offline unsent badge & Resend action ----------- */
+
+	function attachUnsentBadgeIfNeeded(lineElement, doc, onResend) {
+		if (lineElement == null || lineElement.getAttribute == null || doc == null) {
+			return false;
+		}
+
+		if (lineElement.getAttribute("data-silicon-unsent-rendered") === "1") {
+			return false;
+		}
+
+		var token = lineElement.getAttribute("data-unsent-token");
+
+		if (!token) {
+			return false;
+		}
+
+		var body = getMessageBodyContainer(lineElement);
+
+		if (body == null) {
+			return false;
+		}
+
+		if (lineElement.classList && lineElement.classList.add) {
+			lineElement.classList.add("silicon-unsent-line");
+		} else if (!elementHasClass(lineElement, "silicon-unsent-line")) {
+			lineElement.className = (lineElement.className ? (lineElement.className + " ") : "") + "silicon-unsent-line";
+		}
+
+		var badge = doc.createElement("span");
+		badge.className = "silicon-unsent-badge";
+		badge.setAttribute("data-unsent-badge", token);
+
+		var status = doc.createElement("span");
+		status.className = "silicon-unsent-label";
+		status.appendChild(doc.createTextNode("Not sent"));
+		badge.appendChild(status);
+
+		var sep = doc.createElement("span");
+		sep.className = "silicon-unsent-sep";
+		sep.appendChild(doc.createTextNode(" \u00B7 "));
+		badge.appendChild(sep);
+
+		var btn = doc.createElement("button");
+		btn.type = "button";
+		btn.className = "silicon-unsent-resend-btn";
+		btn.setAttribute("data-unsent-token", token);
+		btn.setAttribute("title", "Resend message");
+		btn.appendChild(doc.createTextNode("Resend"));
+
+		if (typeof onResend === "function" && btn.addEventListener) {
+			btn.addEventListener("click", function (ev) {
+				if (ev && ev.stopPropagation) {
+					ev.stopPropagation();
+				}
+				onResend(token);
+			});
+		}
+
+		badge.appendChild(btn);
+		body.appendChild(badge);
+		lineElement.setAttribute("data-silicon-unsent-rendered", "1");
+
+		return true;
+	}
+
+	function markUnsentLineResolved(root, token, doc) {
+		if (!token || root == null || root.querySelectorAll == null) {
+			return false;
+		}
+
+		var lines = root.querySelectorAll("div.line[data-unsent-token]");
+		var updated = false;
+
+		for (var i = 0; i < lines.length; i++) {
+			var line = lines[i];
+
+			if (!line.getAttribute || line.getAttribute("data-unsent-token") !== token) {
+				continue;
+			}
+
+			if (line.removeAttribute) {
+				line.removeAttribute("data-unsent-token");
+			} else if (line.setAttribute) {
+				line.setAttribute("data-unsent-token", "");
+			}
+
+			if (line.classList && line.classList.remove) {
+				line.classList.remove("silicon-unsent-line");
+			}
+
+			var badge = line.querySelector ? line.querySelector(".silicon-unsent-badge") : null;
+
+			if (badge) {
+				while (badge.firstChild) {
+					badge.removeChild(badge.firstChild);
+				}
+
+				if (badge.classList && badge.classList.add) {
+					badge.classList.add("silicon-unsent-resolved");
+				} else {
+					badge.className = "silicon-unsent-badge silicon-unsent-resolved";
+				}
+
+				if (doc && doc.createTextNode) {
+					badge.appendChild(doc.createTextNode("Resent"));
+				}
+			}
+
+			updated = true;
+		}
+
+		return updated;
+	}
+
+	/* --- Pure helpers: Keyboard focus & empty-area gesture checks ------ */
+
+	function findFocusableMessageLines(root) {
+		if (root == null || root.querySelectorAll == null) {
+			return [];
+		}
+
+		var candidates = root.querySelectorAll("div.line[data-msgid]");
+		var lines = [];
+
+		for (var i = 0; i < candidates.length; i++) {
+			var line = candidates[i];
+			var lineType = line.getAttribute ? line.getAttribute("data-line-type") : null;
+
+			if (!lineType || ENHANCED_LINE_TYPES[lineType] === true) {
+				lines.push(line);
+			}
+		}
+
+		return lines;
+	}
+
+	function computeNextFocusIndex(lines, currentLine, direction) {
+		if (!lines || lines.length === 0) {
+			return -1;
+		}
+
+		var currentIndex = currentLine ? lines.indexOf(currentLine) : -1;
+
+		if (currentIndex === -1) {
+			return lines.length - 1;
+		}
+
+		if (direction === "up") {
+			return Math.max(0, currentIndex - 1);
+		}
+
+		if (direction === "down") {
+			return Math.min(lines.length - 1, currentIndex + 1);
+		}
+
+		return currentIndex;
+	}
+
+	function isEmptyLineClickTarget(lineElement, target) {
+		if (lineElement == null || target == null) {
+			return false;
+		}
+
+		if (target === lineElement) {
+			return true;
+		}
+
+		if (target.parentNode === lineElement) {
+			var tag = (target.tagName || target.nodeName || "").toLowerCase();
+
+			if (tag === "p") {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	/* --- Node export (tests) ------------------------------------------- */
 
 	if (typeof module !== "undefined" && module.exports) {
@@ -562,7 +750,12 @@
 			extractLineMetadata: extractLineMetadata,
 			findLineByMessageId: findLineByMessageId,
 			attachReplyChipIfNeeded: attachReplyChipIfNeeded,
-			renderReactionsOnLine: renderReactionsOnLine
+			renderReactionsOnLine: renderReactionsOnLine,
+			attachUnsentBadgeIfNeeded: attachUnsentBadgeIfNeeded,
+			markUnsentLineResolved: markUnsentLineResolved,
+			findFocusableMessageLines: findFocusableMessageLines,
+			computeNextFocusIndex: computeNextFocusIndex,
+			isEmptyLineClickTarget: isEmptyLineClickTarget
 		};
 	}
 
@@ -682,33 +875,60 @@
 			"body[data-silicon-ircv3=\"1\"] .silicon-react-add {",
 			"  display: inline-flex;",
 			"}",
-			/* Floating hover action toolbar (only active when server supports message-tags) */
+			/* Inline-anchored hover action toolbar right after message text
+			   (zero layout footprint via 0x0 anchor; clamped inside viewport on hover/focus) */
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid] {",
 			"  position: relative;",
 			"}",
+			"div.line.silicon-kb-focus {",
+			"  outline: 2px solid rgba(56, 132, 255, 0.78);",
+			"  outline-offset: -2px;",
+			"  border-radius: 5px;",
+			"  background-color: rgba(56, 132, 255, 0.08);",
+			"}",
+			".silicon-hover-anchor {",
+			"  position: relative;",
+			"  display: none;",
+			"  width: 0;",
+			"  height: 0;",
+			"  vertical-align: middle;",
+			"  overflow: visible;",
+			"  user-select: none;",
+			"  -webkit-user-select: none;",
+			"}",
+			"body[data-silicon-ircv3=\"1\"] .silicon-hover-anchor {",
+			"  display: inline-block;",
+			"}",
 			".silicon-hover-actions {",
 			"  position: absolute;",
-			"  top: 1px;",
-			"  right: 10px;",
-			"  display: none;",
+			"  left: 8px;",
+			"  top: 50%;",
+			"  transform: translateY(-50%);",
+			"  display: inline-flex;",
 			"  align-items: center;",
-			"  gap: 2px;",
-			"  padding: 2px 3px;",
+			"  gap: 1px;",
+			"  padding: 1px 3px;",
 			"  border-radius: 7px;",
-			"  background-color: rgba(250, 251, 252, 0.95);",
+			"  background-color: rgba(250, 251, 252, 0.96);",
 			"  border: 1px solid rgba(0, 0, 0, 0.14);",
-			"  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);",
+			"  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);",
 			"  z-index: 30;",
+			"  white-space: nowrap;",
 			"  font-family: -apple-system, BlinkMacSystemFont, sans-serif;",
+			"  opacity: 0;",
+			"  pointer-events: none;",
+			"  transition: opacity 0.1s ease;",
 			"}",
 			"body[data-appearance=\"dark\"] .silicon-hover-actions {",
-			"  background-color: rgba(42, 44, 50, 0.96);",
+			"  background-color: rgba(42, 44, 50, 0.97);",
 			"  border-color: rgba(255, 255, 255, 0.15);",
-			"  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);",
+			"  box-shadow: 0 3px 11px rgba(0, 0, 0, 0.44);",
 			"}",
-			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid]:hover > .silicon-hover-actions,",
-			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-picker-open > .silicon-hover-actions {",
-			"  display: inline-flex;",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid]:hover .silicon-hover-actions,",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-picker-open .silicon-hover-actions,",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-kb-focus .silicon-hover-actions {",
+			"  opacity: 1;",
+			"  pointer-events: auto;",
 			"}",
 			".silicon-hover-btn {",
 			"  border: 0;",
@@ -717,12 +937,22 @@
 			"  font-family: inherit;",
 			"  font-size: 11.5px;",
 			"  line-height: 1;",
-			"  padding: 3px 6px;",
+			"  padding: 3px 5px;",
 			"  border-radius: 5px;",
 			"  cursor: pointer;",
 			"  display: inline-flex;",
 			"  align-items: center;",
 			"  gap: 3px;",
+			"}",
+			".silicon-hover-btn.silicon-quick-emoji {",
+			"  font-size: 13px;",
+			"  padding: 2px 4px;",
+			"}",
+			".silicon-hover-sep {",
+			"  width: 1px;",
+			"  height: 12px;",
+			"  background-color: rgba(127, 127, 127, 0.28);",
+			"  margin: 0 2px;",
 			"}",
 			".silicon-hover-btn:hover {",
 			"  background-color: rgba(56, 132, 255, 0.18);",
@@ -730,8 +960,8 @@
 			"}",
 			".silicon-emoji-popover {",
 			"  position: absolute;",
-			"  top: 25px;",
-			"  right: 0;",
+			"  top: calc(100% + 4px);",
+			"  left: 0;",
 			"  display: none;",
 			"  align-items: center;",
 			"  gap: 2px;",
@@ -741,6 +971,14 @@
 			"  border: 1px solid rgba(0, 0, 0, 0.14);",
 			"  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);",
 			"  z-index: 40;",
+			"}",
+			".silicon-emoji-popover.silicon-popover-align-right {",
+			"  left: auto;",
+			"  right: 0;",
+			"}",
+			".silicon-emoji-popover.silicon-popover-above {",
+			"  top: auto;",
+			"  bottom: calc(100% + 4px);",
 			"}",
 			"body[data-appearance=\"dark\"] .silicon-emoji-popover {",
 			"  background-color: rgba(38, 40, 46, 0.98);",
@@ -758,12 +996,62 @@
 			"  border-radius: 5px;",
 			"  cursor: pointer;",
 			"}",
-			".silicon-emoji-btn:hover {",
-			"  background-color: rgba(56, 132, 255, 0.18);",
+			".silicon-emoji-btn:hover,",
+			".silicon-emoji-btn.silicon-emoji-kb-active {",
+			"  background-color: rgba(56, 132, 255, 0.22);",
+			"}",
+			".silicon-emoji-btn.silicon-emoji-kb-active {",
+			"  outline: 1.5px solid #4b8ff7;",
 			"}",
 			".silicon-emoji-more {",
 			"  font-size: 13px;",
 			"  opacity: 0.78;",
+			"}",
+			/* Offline unsent message indicator & inline Resend action */
+			"div.line.silicon-unsent-line .message {",
+			"  opacity: 0.72;",
+			"}",
+			".silicon-unsent-badge {",
+			"  display: inline-flex;",
+			"  align-items: center;",
+			"  gap: 2px;",
+			"  margin-left: 8px;",
+			"  padding: 1px 7px;",
+			"  border-radius: 999px;",
+			"  border: 1px solid rgba(255, 149, 0, 0.45);",
+			"  background-color: rgba(255, 149, 0, 0.12);",
+			"  font-family: -apple-system, BlinkMacSystemFont, sans-serif;",
+			"  font-size: 0.82em;",
+			"  line-height: 1.35;",
+			"  vertical-align: baseline;",
+			"  user-select: none;",
+			"  -webkit-user-select: none;",
+			"}",
+			".silicon-unsent-badge.silicon-unsent-resolved {",
+			"  border-color: rgba(127, 127, 127, 0.28);",
+			"  background-color: rgba(127, 127, 127, 0.10);",
+			"  opacity: 0.7;",
+			"}",
+			".silicon-unsent-label {",
+			"  color: #d97706;",
+			"  font-weight: 500;",
+			"}",
+			"body[data-appearance=\"dark\"] .silicon-unsent-label {",
+			"  color: #fbbf24;",
+			"}",
+			".silicon-unsent-resend-btn {",
+			"  border: 0;",
+			"  background: transparent;",
+			"  color: #3884ff;",
+			"  font-family: inherit;",
+			"  font-size: inherit;",
+			"  font-weight: 600;",
+			"  padding: 0 2px;",
+			"  cursor: pointer;",
+			"  text-decoration: underline;",
+			"}",
+			".silicon-unsent-resend-btn:hover {",
+			"  opacity: 0.82;",
 			"}"
 		].join("\n");
 
@@ -771,6 +1059,8 @@
 		var reactionsByMsgId = Object.create(null);
 		var reactionCacheOrder = [];
 		var openPickerLine = null;
+		var focusedLine = null;
+		var kbEmojiIndex = -1;
 
 		function postToNative(handlerName, payload) {
 			try {
@@ -789,26 +1079,257 @@
 			return document.getElementById("messageBuffer") || document.body;
 		}
 
-		function closeOpenPicker() {
-			if (openPickerLine) {
-				openPickerLine.classList.remove("silicon-picker-open");
-				openPickerLine = null;
+		function clearPickerKeyboardHighlight(lineElement) {
+			if (!lineElement || !lineElement.querySelectorAll) {
+				return;
+			}
+
+			var btns = lineElement.querySelectorAll(".silicon-emoji-btn.silicon-emoji-kb-active");
+
+			for (var i = 0; i < btns.length; i++) {
+				btns[i].classList.remove("silicon-emoji-kb-active");
 			}
 		}
 
-		function togglePickerForLine(lineElement) {
+		function closeOpenPicker() {
+			if (openPickerLine) {
+				clearPickerKeyboardHighlight(openPickerLine);
+				openPickerLine.classList.remove("silicon-picker-open");
+				openPickerLine = null;
+			}
+
+			kbEmojiIndex = -1;
+		}
+
+		function clampActionBarPosition(lineElement) {
+			if (!lineElement || !lineElement.querySelector) {
+				return;
+			}
+
+			var bar = lineElement.querySelector(".silicon-hover-actions");
+
+			if (!bar || !bar.getBoundingClientRect) {
+				return;
+			}
+
+			bar.style.left = "8px";
+
+			var viewportWidth = document.documentElement.clientWidth || window.innerWidth || 0;
+
+			if (viewportWidth > 0) {
+				var rect = bar.getBoundingClientRect();
+				var overflowRight = rect.right - (viewportWidth - 10);
+
+				if (overflowRight > 0) {
+					bar.style.left = Math.round(8 - overflowRight) + "px";
+				}
+			}
+		}
+
+		function positionEmojiPopover(lineElement) {
+			if (!lineElement || !lineElement.querySelector) {
+				return;
+			}
+
+			var pop = lineElement.querySelector(".silicon-emoji-popover");
+
+			if (!pop || !pop.getBoundingClientRect) {
+				return;
+			}
+
+			pop.classList.remove("silicon-popover-align-right");
+			pop.classList.remove("silicon-popover-above");
+
+			var viewportWidth = document.documentElement.clientWidth || window.innerWidth || 0;
+			var viewportHeight = document.documentElement.clientHeight || window.innerHeight || 0;
+			var rect = pop.getBoundingClientRect();
+
+			if (viewportWidth > 0 && rect.right > viewportWidth - 10) {
+				pop.classList.add("silicon-popover-align-right");
+			}
+
+			if (viewportHeight > 0 && rect.bottom > viewportHeight - 10) {
+				pop.classList.add("silicon-popover-above");
+			}
+		}
+
+		function setPickerKeyboardIndex(lineElement, index) {
+			if (!lineElement || !lineElement.querySelectorAll) {
+				return;
+			}
+
+			clearPickerKeyboardHighlight(lineElement);
+
+			var btns = lineElement.querySelectorAll(".silicon-emoji-popover .silicon-emoji-btn");
+
+			if (btns.length === 0) {
+				kbEmojiIndex = -1;
+				return;
+			}
+
+			var wrapped = ((index % btns.length) + btns.length) % btns.length;
+			kbEmojiIndex = wrapped;
+			btns[wrapped].classList.add("silicon-emoji-kb-active");
+		}
+
+		function clearKeyboardFocus(notifyNative, focusInput) {
+			closeOpenPicker();
+
+			if (focusedLine) {
+				focusedLine.classList.remove("silicon-kb-focus");
+				focusedLine = null;
+			}
+
+			if (notifyNative) {
+				postToNative("leaveMessageFocus", [focusInput === true]);
+			}
+		}
+
+		function setKeyboardFocusLine(lineElement) {
+			if (focusedLine && focusedLine !== lineElement) {
+				focusedLine.classList.remove("silicon-kb-focus");
+			}
+
+			focusedLine = lineElement;
+
+			if (focusedLine) {
+				focusedLine.classList.add("silicon-kb-focus");
+
+				if (focusedLine.scrollIntoView) {
+					focusedLine.scrollIntoView({ behavior: "smooth", block: "nearest" });
+				}
+
+				clampActionBarPosition(focusedLine);
+			}
+		}
+
+		function togglePickerForLine(lineElement, selectFirstForKeyboard) {
 			if (ircv3Enabled === false || lineElement == null) {
 				return;
 			}
 
-			if (openPickerLine === lineElement) {
+			if (openPickerLine === lineElement && selectFirstForKeyboard !== true) {
 				closeOpenPicker();
 				return;
 			}
 
 			closeOpenPicker();
+			clampActionBarPosition(lineElement);
 			openPickerLine = lineElement;
 			lineElement.classList.add("silicon-picker-open");
+			positionEmojiPopover(lineElement);
+
+			if (selectFirstForKeyboard === true) {
+				setPickerKeyboardIndex(lineElement, 0);
+			}
+		}
+
+		function handleKeyboardCommand(command) {
+			if (ircv3Enabled === false) {
+				clearKeyboardFocus(true, true);
+				return false;
+			}
+
+			var buffer = getBuffer();
+
+			if (command === "escape") {
+				if (openPickerLine) {
+					closeOpenPicker();
+					return true;
+				}
+
+				clearKeyboardFocus(true, true);
+				return true;
+			}
+
+			if (command === "enter") {
+				closeOpenPicker();
+				var allLines = findFocusableMessageLines(buffer);
+
+				if (allLines.length === 0) {
+					clearKeyboardFocus(true, true);
+					return false;
+				}
+
+				setKeyboardFocusLine(allLines[allLines.length - 1]);
+				return true;
+			}
+
+			if (focusedLine == null || (focusedLine.parentNode == null)) {
+				var fallbackLines = findFocusableMessageLines(buffer);
+
+				if (fallbackLines.length === 0) {
+					clearKeyboardFocus(true, true);
+					return false;
+				}
+
+				setKeyboardFocusLine(fallbackLines[fallbackLines.length - 1]);
+			}
+
+			if (command === "up" || command === "down") {
+				closeOpenPicker();
+				var lines = findFocusableMessageLines(buffer);
+				var nextIdx = computeNextFocusIndex(lines, focusedLine, command);
+
+				if (nextIdx >= 0 && nextIdx < lines.length) {
+					setKeyboardFocusLine(lines[nextIdx]);
+					return true;
+				}
+
+				return false;
+			}
+
+			if (command === "left" || command === "right") {
+				if (openPickerLine === focusedLine) {
+					var delta = (command === "left") ? -1 : 1;
+					var startIdx = (kbEmojiIndex >= 0) ? (kbEmojiIndex + delta) : 0;
+					setPickerKeyboardIndex(focusedLine, startIdx);
+					return true;
+				}
+
+				return false;
+			}
+
+			if (command === "react") {
+				togglePickerForLine(focusedLine, true);
+				return true;
+			}
+
+			if (command === "reply") {
+				var targetForReply = focusedLine;
+				clearKeyboardFocus(true, true);
+				triggerReplyForLine(targetForReply);
+				return true;
+			}
+
+			if (command === "return") {
+				if (openPickerLine === focusedLine && kbEmojiIndex >= 0) {
+					var pickerBtns = focusedLine.querySelectorAll(".silicon-emoji-popover .silicon-emoji-btn");
+					var chosenBtn = pickerBtns[kbEmojiIndex];
+					clearKeyboardFocus(true, true);
+
+					if (chosenBtn && chosenBtn.click) {
+						chosenBtn.click();
+					}
+
+					return true;
+				}
+
+				var resendBtn = focusedLine.querySelector ? focusedLine.querySelector(".silicon-unsent-resend-btn") : null;
+
+				if (resendBtn && resendBtn.click) {
+					clearKeyboardFocus(true, true);
+					resendBtn.click();
+					return true;
+				}
+
+				var replyLine = focusedLine;
+				clearKeyboardFocus(true, true);
+				triggerReplyForLine(replyLine);
+				return true;
+			}
+
+			return false;
 		}
 
 		function triggerReplyForLine(lineElement) {
@@ -824,7 +1345,7 @@
 				return;
 			}
 
-			postToNative("beginReplyToMessage", [meta.messageId, meta.nickname, meta.preview]);
+			postToNative("beginReplyToMessage", [meta.messageId, meta.nickname, meta.preview, meta.timestamp]);
 		}
 
 		function triggerReaction(messageId, emoji) {
@@ -887,27 +1408,51 @@
 				return;
 			}
 
-			var bar = document.createElement("div");
+			var anchor = document.createElement("span");
+			anchor.className = "silicon-hover-anchor";
+
+			var bar = document.createElement("span");
 			bar.className = "silicon-hover-actions";
 
 			var replyBtn = document.createElement("button");
 			replyBtn.type = "button";
 			replyBtn.className = "silicon-hover-btn";
-			replyBtn.setAttribute("title", "Reply to message");
+			replyBtn.setAttribute("title", "Reply to message (\u2325+click)");
 			replyBtn.appendChild(document.createTextNode("\u21A9 Reply"));
 			replyBtn.addEventListener("click", function (ev) {
 				ev.stopPropagation();
+				clearKeyboardFocus(true, true);
 				triggerReplyForLine(lineElement);
+			});
+
+			bar.appendChild(replyBtn);
+
+			var sep = document.createElement("span");
+			sep.className = "silicon-hover-sep";
+			bar.appendChild(sep);
+
+			QUICK_INLINE_REACTIONS.forEach(function (emoji) {
+				var quickBtn = document.createElement("button");
+				quickBtn.type = "button";
+				quickBtn.className = "silicon-hover-btn silicon-quick-emoji";
+				quickBtn.setAttribute("title", "React with " + emoji);
+				quickBtn.appendChild(document.createTextNode(emoji));
+				quickBtn.addEventListener("click", function (ev) {
+					ev.stopPropagation();
+					clearKeyboardFocus(true, true);
+					triggerReaction(msgId, emoji);
+				});
+				bar.appendChild(quickBtn);
 			});
 
 			var reactBtn = document.createElement("button");
 			reactBtn.type = "button";
 			reactBtn.className = "silicon-hover-btn";
-			reactBtn.setAttribute("title", "React with emoji");
+			reactBtn.setAttribute("title", "More reactions\u2026");
 			reactBtn.appendChild(document.createTextNode("\u263A+"));
 			reactBtn.addEventListener("click", function (ev) {
 				ev.stopPropagation();
-				togglePickerForLine(lineElement);
+				togglePickerForLine(lineElement, false);
 			});
 
 			var popover = document.createElement("div");
@@ -923,6 +1468,7 @@
 				btn.appendChild(document.createTextNode(emoji));
 				btn.addEventListener("click", function (ev) {
 					ev.stopPropagation();
+					clearKeyboardFocus(true, true);
 					triggerReaction(msgId, emoji);
 				});
 				popover.appendChild(btn);
@@ -935,15 +1481,59 @@
 			moreBtn.appendChild(document.createTextNode("\u2026"));
 			moreBtn.addEventListener("click", function (ev) {
 				ev.stopPropagation();
+				clearKeyboardFocus(true, true);
 				closeOpenPicker();
 				postToNative("promptReactionForMessage", [msgId]);
 			});
 			popover.appendChild(moreBtn);
 
-			bar.appendChild(replyBtn);
 			bar.appendChild(reactBtn);
 			bar.appendChild(popover);
-			lineElement.appendChild(bar);
+			anchor.appendChild(bar);
+
+			var body = getMessageBodyContainer(lineElement);
+
+			if (body != null) {
+				var reactionsNode = body.querySelector ? body.querySelector(".silicon-reactions") : null;
+				var mediaNode = body.querySelector ? body.querySelector(".inlineMediaContainer") : null;
+				var refNode = reactionsNode || mediaNode;
+
+				if (refNode && refNode.parentNode === body) {
+					body.insertBefore(anchor, refNode);
+				} else {
+					body.appendChild(anchor);
+				}
+			} else {
+				lineElement.appendChild(anchor);
+			}
+
+			/* Clamp action bar inside viewport right edge on hover for long messages */
+			lineElement.addEventListener("mouseenter", function () {
+				if (ircv3Enabled) {
+					clampActionBarPosition(lineElement);
+				}
+			}, false);
+
+			/* Option+click anywhere on a message line triggers quick Reply */
+			lineElement.addEventListener("click", function (ev) {
+				if (ircv3Enabled && ev && ev.altKey && !ev.metaKey && !ev.ctrlKey) {
+					ev.preventDefault();
+					ev.stopPropagation();
+					clearKeyboardFocus(true, true);
+					triggerReplyForLine(lineElement);
+				}
+			}, false);
+
+			/* Double-click on empty trailing area of a line triggers Reply without breaking word selection */
+			lineElement.addEventListener("dblclick", function (ev) {
+				if (ircv3Enabled && ev && isEmptyLineClickTarget(lineElement, ev.target)) {
+					if (window.getSelection) {
+						try { window.getSelection().removeAllRanges(); } catch (e) {}
+					}
+					clearKeyboardFocus(true, true);
+					triggerReplyForLine(lineElement);
+				}
+			}, false);
 
 			lineElement.setAttribute("data-silicon-actions", "1");
 		}
@@ -980,6 +1570,14 @@
 			}
 		}
 
+		function triggerResend(token) {
+			if (!token) {
+				return;
+			}
+
+			postToNative("resendUnsentMessage", [token]);
+		}
+
 		function enhanceLine(lineElement) {
 			if (lineElement == null || lineElement.getAttribute == null) {
 				return;
@@ -988,6 +1586,7 @@
 			processLineElement(lineElement, document);
 			attachReplyChipIfNeeded(lineElement, getBuffer(), document, jumpToMessage);
 			attachHoverActionsIfNeeded(lineElement);
+			attachUnsentBadgeIfNeeded(lineElement, document, triggerResend);
 			resolvePendingReplyChipsForTarget(lineElement);
 
 			var msgId = lineElement.getAttribute("data-msgid");
@@ -1052,7 +1651,7 @@
 				}
 
 				if (ircv3Enabled === false) {
-					closeOpenPicker();
+					clearKeyboardFocus(true, false);
 				}
 			},
 
@@ -1079,6 +1678,18 @@
 
 			jumpToMessage: function (messageId) {
 				return jumpToMessage(messageId);
+			},
+
+			markUnsentResolved: function (token) {
+				return markUnsentLineResolved(getBuffer(), token, document);
+			},
+
+			keyboardCommand: function (command) {
+				return handleKeyboardCommand(command);
+			},
+
+			clearKeyboardFocus: function () {
+				clearKeyboardFocus(false, false);
 			}
 		};
 
@@ -1118,6 +1729,10 @@
 
 				document.addEventListener("click", function () {
 					closeOpenPicker();
+
+					if (focusedLine) {
+						clearKeyboardFocus(true, false);
+					}
 				}, false);
 
 				document.addEventListener("keydown", function (ev) {
@@ -1130,11 +1745,15 @@
 				document.addEventListener("contextmenu", function (ev) {
 					closeOpenPicker();
 
+					if (focusedLine) {
+						clearKeyboardFocus(true, false);
+					}
+
 					var line = ev ? findAncestorLine(ev.target) : null;
 					var meta = line ? extractLineMetadata(line) : null;
 
 					if (meta) {
-						postToNative("setContextMessage", [meta.messageId, meta.nickname, meta.preview]);
+						postToNative("setContextMessage", [meta.messageId, meta.nickname, meta.preview, meta.timestamp]);
 					} else {
 						postToNative("setContextMessage", [null]);
 					}

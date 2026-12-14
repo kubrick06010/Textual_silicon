@@ -36,6 +36,7 @@
 
 #import "../Headers/IRCv3Core.h"
 #import <CommonCrypto/CommonCrypto.h>
+#import <math.h>
 #import <stdlib.h>
 #import <string.h>
 #import <time.h>
@@ -2204,6 +2205,17 @@ static NSString * _Nullable IRCv3SanitizeSingleLineSnippet(NSString * _Nullable 
 									 senderNickname:(nullable NSString *)senderNickname
 									 messagePreview:(nullable NSString *)messagePreview
 {
+	return [self draftWithMessageIdentifier:messageIdentifier
+							 senderNickname:senderNickname
+							 messagePreview:messagePreview
+						   messageTimestamp:0.0];
+}
+
++ (nullable instancetype)draftWithMessageIdentifier:(NSString *)messageIdentifier
+									 senderNickname:(nullable NSString *)senderNickname
+									 messagePreview:(nullable NSString *)messagePreview
+								   messageTimestamp:(NSTimeInterval)messageTimestamp
+{
 	if (IRCv3IsValidMessageIdentifier(messageIdentifier) == NO) {
 		return nil;
 	}
@@ -2212,8 +2224,139 @@ static NSString * _Nullable IRCv3SanitizeSingleLineSnippet(NSString * _Nullable 
 	draft->_messageIdentifier = [messageIdentifier copy];
 	draft->_senderNickname = IRCv3SanitizeSingleLineSnippet(senderNickname, 64);
 	draft->_messagePreview = IRCv3SanitizeSingleLineSnippet(messagePreview, IRCv3MaximumReplyPreviewLength);
+	draft->_messageTimestamp = (isfinite(messageTimestamp) && messageTimestamp > 0.0) ? messageTimestamp : 0.0;
 
 	return draft;
+}
+
+@end
+
+NSString * _Nullable IRCv3FormatRelativeMessageAge(NSTimeInterval messageTimestamp,
+												   NSTimeInterval nowTimestamp,
+												   BOOL * _Nullable outIsStale)
+{
+	if (outIsStale != NULL) {
+		*outIsStale = NO;
+	}
+
+	if (!isfinite(messageTimestamp) || !isfinite(nowTimestamp) || messageTimestamp <= 0.0 || nowTimestamp <= 0.0) {
+		return nil;
+	}
+
+	double ageSeconds = nowTimestamp - messageTimestamp;
+
+	if (ageSeconds < 60.0) {
+		return nil;
+	}
+
+	if (ageSeconds >= 3600.0 && outIsStale != NULL) {
+		*outIsStale = YES;
+	}
+
+	if (ageSeconds < 3600.0) {
+		NSUInteger minutes = (NSUInteger)(ageSeconds / 60.0);
+
+		return [NSString stringWithFormat:@"%lum ago", (unsigned long)minutes];
+	}
+
+	if (ageSeconds < 86400.0) {
+		NSUInteger hours = (NSUInteger)(ageSeconds / 3600.0);
+
+		return [NSString stringWithFormat:@"%luh ago", (unsigned long)hours];
+	}
+
+	NSUInteger days = (NSUInteger)(ageSeconds / 86400.0);
+
+	return [NSString stringWithFormat:@"%lud ago", (unsigned long)days];
+}
+
+NSUInteger const IRCv3OwnMessageTrackerDefaultCapacityPerTarget = 256;
+
+@interface IRCv3OwnMessageTracker ()
+@property (nonatomic, assign, readwrite) NSUInteger capacityPerTarget;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableOrderedSet<NSString *> *> *targets;
+@end
+
+@implementation IRCv3OwnMessageTracker
+
+- (instancetype)init
+{
+	return [self initWithCapacityPerTarget:IRCv3OwnMessageTrackerDefaultCapacityPerTarget];
+}
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacityPerTarget
+{
+	if ((self = [super init])) {
+		_capacityPerTarget = (capacityPerTarget > 0) ? capacityPerTarget : IRCv3OwnMessageTrackerDefaultCapacityPerTarget;
+		_targets = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+- (void)recordOwnMessageIdentifier:(nullable NSString *)messageIdentifier
+						 forTarget:(nullable NSString *)targetName
+{
+	if (IRCv3IsValidMessageIdentifier(messageIdentifier) == NO || targetName.length == 0) {
+		return;
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+
+	@synchronized (self) {
+		NSMutableOrderedSet<NSString *> *set = self.targets[targetKey];
+
+		if (set == nil) {
+			set = [NSMutableOrderedSet orderedSetWithCapacity:16];
+			self.targets[targetKey] = set;
+		}
+
+		if ([set containsObject:messageIdentifier]) {
+			[set removeObject:messageIdentifier];
+		}
+
+		[set addObject:[messageIdentifier copy]];
+
+		while (set.count > self.capacityPerTarget) {
+			[set removeObjectAtIndex:0];
+		}
+	}
+}
+
+- (BOOL)isOwnMessageIdentifier:(nullable NSString *)messageIdentifier
+					 forTarget:(nullable NSString *)targetName
+{
+	if (IRCv3IsValidMessageIdentifier(messageIdentifier) == NO || targetName.length == 0) {
+		return NO;
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+
+	@synchronized (self) {
+		NSMutableOrderedSet<NSString *> *set = self.targets[targetKey];
+
+		return (set != nil && [set containsObject:messageIdentifier]);
+	}
+}
+
+- (void)clearTarget:(nullable NSString *)targetName
+{
+	if (targetName.length == 0) {
+		return;
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+
+	@synchronized (self) {
+		[self.targets removeObjectForKey:targetKey];
+	}
+}
+
+- (void)resetAll
+{
+	@synchronized (self) {
+		[self.targets removeAllObjects];
+	}
 }
 
 @end
@@ -3645,5 +3788,454 @@ NSArray<NSString *> * _Nullable IRCv3MultilineBatchWireLines(NSString *batchRefe
 
 	return [wireLines copy];
 }
+
+#pragma mark - Per-Server Disabled Capabilities
+
+static NSString *IRCv3StripDraftCapabilityPrefix(NSString *normalizedCapability)
+{
+	if ([normalizedCapability hasPrefix:@"draft/"] && normalizedCapability.length > 6) {
+		return [normalizedCapability substringFromIndex:6];
+	}
+
+	return normalizedCapability;
+}
+
+NSString * _Nullable IRCv3NormalizeCapabilityName(NSString * _Nullable capabilityName)
+{
+	if (capabilityName.length == 0) {
+		return nil;
+	}
+
+	NSString *trimmed = [capabilityName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if (trimmed.length == 0) {
+		return nil;
+	}
+
+	while (trimmed.length > 0) {
+		unichar first = [trimmed characterAtIndex:0];
+
+		if (first == '-' || first == '~' || first == '=') {
+			trimmed = [trimmed substringFromIndex:1];
+		} else {
+			break;
+		}
+	}
+
+	NSRange eqRange = [trimmed rangeOfString:@"="];
+
+	if (eqRange.location != NSNotFound) {
+		trimmed = [trimmed substringToIndex:eqRange.location];
+	}
+
+	if (trimmed.length == 0) {
+		return nil;
+	}
+
+	if ([trimmed rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) {
+		return nil;
+	}
+
+	return trimmed.lowercaseString;
+}
+
+NSArray<NSString *> *IRCv3NormalizedDisabledCapabilities(NSArray<NSString *> * _Nullable rawCapabilities)
+{
+	if (rawCapabilities.count == 0) {
+		return @[];
+	}
+
+	NSMutableArray<NSString *> *result = [NSMutableArray arrayWithCapacity:rawCapabilities.count];
+	NSMutableSet<NSString *> *seen = [NSMutableSet setWithCapacity:rawCapabilities.count];
+
+	for (id item in rawCapabilities) {
+		if ([item isKindOfClass:[NSString class]] == NO) {
+			continue;
+		}
+
+		NSString *normalized = IRCv3NormalizeCapabilityName((NSString *)item);
+
+		if (normalized.length > 0 && [seen containsObject:normalized] == NO) {
+			[seen addObject:normalized];
+			[result addObject:normalized];
+		}
+	}
+
+	return [result copy];
+}
+
+BOOL IRCv3IsCapabilityDisabled(NSString * _Nullable capabilityName,
+							   NSArray<NSString *> * _Nullable disabledCapabilities)
+{
+	if (disabledCapabilities.count == 0) {
+		return NO;
+	}
+
+	NSString *normalized = IRCv3NormalizeCapabilityName(capabilityName);
+
+	if (normalized.length == 0) {
+		return NO;
+	}
+
+	NSString *canonical = IRCv3StripDraftCapabilityPrefix(normalized);
+
+	for (id entry in disabledCapabilities) {
+		if ([entry isKindOfClass:[NSString class]] == NO) {
+			continue;
+		}
+
+		NSString *entryNormalized = IRCv3NormalizeCapabilityName((NSString *)entry);
+
+		if (entryNormalized.length == 0) {
+			continue;
+		}
+
+		if ([normalized isEqualToString:entryNormalized] ||
+			[canonical isEqualToString:IRCv3StripDraftCapabilityPrefix(entryNormalized)])
+		{
+			return YES;
+		}
+	}
+
+	return NO;
+}
+
+#pragma mark - Wake-Aware Exponential Reconnect Policy
+
+NSTimeInterval const IRCv3ReconnectInitialInterval = 20.0;
+NSTimeInterval const IRCv3ReconnectMaximumInterval = 300.0;
+NSTimeInterval const IRCv3ReconnectPostWakeDelay = 8.0;
+
+BOOL IRCv3IsFatalAuthOrBanNumeric(NSUInteger numeric,
+								  NSString * _Nullable * _Nullable outReason)
+{
+	if (outReason != NULL) {
+		*outReason = nil;
+	}
+
+	switch (numeric) {
+		case 464: /* ERR_PASSWDMISMATCH */
+		{
+			if (outReason != NULL) {
+				*outReason = @"server password rejected (464)";
+			}
+
+			return YES;
+		}
+		case 465: /* ERR_YOUREBANNEDCREEP */
+		{
+			if (outReason != NULL) {
+				*outReason = @"banned from server (465)";
+			}
+
+			return YES;
+		}
+		case 902: /* ERR_NICKLOCKED */
+		{
+			if (outReason != NULL) {
+				*outReason = @"SASL account locked (902)";
+			}
+
+			return YES;
+		}
+		default:
+			return NO;
+	}
+}
+
+BOOL IRCv3IsFatalDisconnectErrorMessage(NSString * _Nullable errorMessage,
+										NSString * _Nullable * _Nullable outReason)
+{
+	if (outReason != NULL) {
+		*outReason = nil;
+	}
+
+	if (errorMessage.length == 0) {
+		return NO;
+	}
+
+	NSString *lower = errorMessage.lowercaseString;
+
+	if ([lower containsString:@"(excess flood)"]) {
+		if (outReason != NULL) {
+			*outReason = @"excess flood";
+		}
+
+		return YES;
+	}
+
+	if ([lower containsString:@"(max sendq exceeded)"]) {
+		if (outReason != NULL) {
+			*outReason = @"max SendQ exceeded";
+		}
+
+		return YES;
+	}
+
+	NSArray<NSString *> *banMarkers = @[
+		@"k-lined",
+		@"k-line",
+		@"g-lined",
+		@"g-line",
+		@"z-lined",
+		@"z-line",
+		@"d-lined",
+		@"d-line",
+		@"akill",
+		@"autokill",
+		@"you are banned",
+		@"banned from",
+		@"blacklisted",
+		@"bad password",
+		@"invalid password",
+		@"access denied",
+		@"unauthorized connection"
+	];
+
+	for (NSString *marker in banMarkers) {
+		if ([lower containsString:marker]) {
+			if (outReason != NULL) {
+				*outReason = marker;
+			}
+
+			return YES;
+		}
+	}
+
+	return NO;
+}
+
+@interface IRCv3ReconnectPolicy ()
+@property (nonatomic, assign, readwrite) NSUInteger attemptCount;
+@property (nonatomic, assign, readwrite) NSTimeInterval currentInterval;
+@property (nonatomic, assign, readwrite) BOOL hasPendingReconnectAfterWake;
+@property (nonatomic, assign, readwrite) BOOL suppressedDueToFatalError;
+@property (nonatomic, copy, readwrite, nullable) NSString *fatalErrorReason;
+@end
+
+@implementation IRCv3ReconnectPolicy
+
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		_currentInterval = IRCv3ReconnectInitialInterval;
+	}
+
+	return self;
+}
+
+- (NSTimeInterval)nextDelayForReconnectAttempt
+{
+	if (self.suppressedDueToFatalError) {
+		return 0.0;
+	}
+
+	NSTimeInterval delay = IRCv3ReconnectInitialInterval;
+
+	if (self.attemptCount > 0) {
+		NSUInteger shift = MIN(self.attemptCount, 6);
+		delay = IRCv3ReconnectInitialInterval * (double)(1UL << shift);
+
+		if (delay > IRCv3ReconnectMaximumInterval) {
+			delay = IRCv3ReconnectMaximumInterval;
+		}
+	}
+
+	self.attemptCount += 1;
+	self.currentInterval = delay;
+
+	return delay;
+}
+
+- (void)markReconnectDeferredForSleep
+{
+	if (self.suppressedDueToFatalError) {
+		return;
+	}
+
+	self.hasPendingReconnectAfterWake = YES;
+}
+
+- (NSTimeInterval)consumeWakeDelayIfPending
+{
+	if (self.suppressedDueToFatalError || self.hasPendingReconnectAfterWake == NO) {
+		self.hasPendingReconnectAfterWake = NO;
+
+		return 0.0;
+	}
+
+	self.hasPendingReconnectAfterWake = NO;
+
+	return IRCv3ReconnectPostWakeDelay;
+}
+
+- (void)markFatalErrorWithReason:(NSString *)reason
+{
+	self.suppressedDueToFatalError = YES;
+	self.hasPendingReconnectAfterWake = NO;
+	self.fatalErrorReason = (reason.length > 0) ? [reason copy] : @"fatal server error";
+}
+
+- (void)resetForSuccessfulConnection
+{
+	self.attemptCount = 0;
+	self.currentInterval = IRCv3ReconnectInitialInterval;
+	self.hasPendingReconnectAfterWake = NO;
+	self.suppressedDueToFatalError = NO;
+	self.fatalErrorReason = nil;
+}
+
+- (void)resetForManualConnect
+{
+	[self resetForSuccessfulConnection];
+}
+
+@end
+
+#pragma mark - Offline Unsent Message Store
+
+NSUInteger const IRCv3UnsentMessageStoreDefaultCapacity = 64;
+
+@interface IRCv3UnsentMessageRecord ()
+@property (nonatomic, copy, readwrite) NSString *token;
+@property (nonatomic, copy, readwrite) NSString *targetName;
+@property (nonatomic, copy, readwrite) NSString *text;
+@property (nonatomic, assign, readwrite) NSUInteger commandTag;
+@property (nonatomic, copy, readwrite, nullable) NSString *replyToMessageIdentifier;
+@property (nonatomic, assign, readwrite) NSTimeInterval createdAt;
+@end
+
+@implementation IRCv3UnsentMessageRecord
+@end
+
+@interface IRCv3UnsentMessageStore ()
+@property (nonatomic, assign, readwrite) NSUInteger capacity;
+@property (nonatomic, assign) NSUInteger sequenceCounter;
+@property (nonatomic, strong) NSMutableOrderedSet<NSString *> *orderedTokens;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, IRCv3UnsentMessageRecord *> *recordsByToken;
+@end
+
+@implementation IRCv3UnsentMessageStore
+
+- (instancetype)init
+{
+	return [self initWithCapacity:IRCv3UnsentMessageStoreDefaultCapacity];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity
+{
+	if ((self = [super init])) {
+		_capacity = (capacity > 0) ? capacity : IRCv3UnsentMessageStoreDefaultCapacity;
+		_orderedTokens = [NSMutableOrderedSet orderedSetWithCapacity:16];
+		_recordsByToken = [NSMutableDictionary dictionaryWithCapacity:16];
+	}
+
+	return self;
+}
+
+- (nullable NSString *)storeMessageText:(NSString *)text
+							 targetName:(NSString *)targetName
+							 commandTag:(NSUInteger)commandTag
+			   replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier
+{
+	if (text.length == 0 || targetName.length == 0) {
+		return nil;
+	}
+
+	@synchronized (self) {
+		self.sequenceCounter += 1;
+
+		NSString *token = [NSString stringWithFormat:@"unsent-%lu", (unsigned long)self.sequenceCounter];
+
+		IRCv3UnsentMessageRecord *record = [IRCv3UnsentMessageRecord new];
+		record.token = token;
+		record.targetName = targetName;
+		record.text = text;
+		record.commandTag = commandTag;
+		record.replyToMessageIdentifier = IRCv3IsValidMessageIdentifier(replyToMessageIdentifier)
+			? [replyToMessageIdentifier copy]
+			: nil;
+		record.createdAt = [NSDate timeIntervalSinceReferenceDate];
+
+		[self.orderedTokens addObject:token];
+		self.recordsByToken[token] = record;
+
+		while (self.orderedTokens.count > self.capacity) {
+			NSString *evicted = self.orderedTokens.firstObject;
+			[self.orderedTokens removeObjectAtIndex:0];
+
+			if (evicted != nil) {
+				[self.recordsByToken removeObjectForKey:evicted];
+			}
+		}
+
+		return token;
+	}
+}
+
+- (nullable IRCv3UnsentMessageRecord *)recordForToken:(nullable NSString *)token
+{
+	if (token.length == 0) {
+		return nil;
+	}
+
+	@synchronized (self) {
+		return self.recordsByToken[token];
+	}
+}
+
+- (nullable IRCv3UnsentMessageRecord *)consumeRecordForToken:(nullable NSString *)token
+{
+	if (token.length == 0) {
+		return nil;
+	}
+
+	@synchronized (self) {
+		IRCv3UnsentMessageRecord *record = self.recordsByToken[token];
+
+		if (record != nil) {
+			[self.recordsByToken removeObjectForKey:token];
+			[self.orderedTokens removeObject:token];
+		}
+
+		return record;
+	}
+}
+
+- (void)removeRecordsForTarget:(nullable NSString *)targetName
+{
+	if (targetName.length == 0) {
+		return;
+	}
+
+	NSString *lowerTarget = targetName.lowercaseString;
+
+	@synchronized (self) {
+		NSMutableArray<NSString *> *toRemove = [NSMutableArray array];
+
+		for (NSString *token in self.orderedTokens) {
+			IRCv3UnsentMessageRecord *record = self.recordsByToken[token];
+
+			if (record != nil && [record.targetName.lowercaseString isEqualToString:lowerTarget]) {
+				[toRemove addObject:token];
+			}
+		}
+
+		for (NSString *token in toRemove) {
+			[self.recordsByToken removeObjectForKey:token];
+			[self.orderedTokens removeObject:token];
+		}
+	}
+}
+
+- (void)resetAll
+{
+	@synchronized (self) {
+		[self.recordsByToken removeAllObjects];
+		[self.orderedTokens removeAllObjects];
+	}
+}
+
+@end
 
 NS_ASSUME_NONNULL_END
