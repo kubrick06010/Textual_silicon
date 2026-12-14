@@ -167,8 +167,16 @@
 						parts.push(val);
 					}
 				} else if (child.nodeType === 1) {
+					var tag = (child.tagName || child.nodeName || "").toLowerCase();
+
+					if (tag === "br") {
+						parts.push(" ");
+						continue;
+					}
+
 					if (elementHasClass(child, "senderContainer") ||
 						elementHasClass(child, "silicon-reply-ref") ||
+						elementHasClass(child, "silicon-reply-redundant-prefix") ||
 						elementHasClass(child, "silicon-reactions") ||
 						elementHasClass(child, "silicon-hover-actions") ||
 						elementHasClass(child, "inlineMediaContainer"))
@@ -348,6 +356,170 @@
 		chipElement.appendChild(snippet);
 	}
 
+	function escapeRegExp(str) {
+		return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	}
+
+	function findFirstContentNode(container) {
+		if (container == null) {
+			return null;
+		}
+
+		for (var child = container.firstChild; child; child = child.nextSibling) {
+			if (child.nodeType === 3) {
+				var text = (child.nodeValue != null) ? child.nodeValue : (child.textContent || "");
+				if (text.replace(/[\s\u00A0]+/g, "").length === 0) {
+					continue;
+				}
+				return child;
+			}
+
+			if (child.nodeType === 1) {
+				if (elementHasClass(child, "senderContainer") ||
+					elementHasClass(child, "silicon-reply-ref") ||
+					elementHasClass(child, "silicon-reactions") ||
+					elementHasClass(child, "silicon-hover-actions") ||
+					elementHasClass(child, "inlineMediaContainer"))
+				{
+					continue;
+				}
+
+				if (elementHasClass(child, "inline_nickname")) {
+					return child;
+				}
+
+				var nested = findFirstContentNode(child);
+				if (nested) {
+					return nested;
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/* Visually hide a redundant leading "<nick>: " or "<nick>, " fallback prefix
+	 * when the clickable reply chip already identifies <nick>. Only affects
+	 * display; plain-text logs and legacy IRC clients retain the full mention. */
+	function hideRedundantReplyMentionPrefix(lineElement, targetNickname, doc) {
+		if (lineElement == null || !targetNickname || doc == null) {
+			return false;
+		}
+
+		if (lineElement.getAttribute && lineElement.getAttribute("data-silicon-reply-prefix") === "1") {
+			return false;
+		}
+
+		var body = getMessageBodyContainer(lineElement);
+
+		if (body == null) {
+			return false;
+		}
+
+		var firstNode = findFirstContentNode(body);
+
+		if (firstNode == null) {
+			return false;
+		}
+
+		var nickLower = targetNickname.toLowerCase();
+
+		/* Case 1: plain leading text node ("alice: hello") */
+		if (firstNode.nodeType === 3) {
+			var raw = (firstNode.nodeValue != null) ? firstNode.nodeValue : (firstNode.textContent || "");
+			var pattern = new RegExp("^([\\s\\u00A0]*" + escapeRegExp(targetNickname) + "[:,][\\s\\u00A0]+)", "i");
+			var match = pattern.exec(raw);
+
+			if (match == null) {
+				return false;
+			}
+
+			var prefixText = match[1];
+			var remainderText = raw.slice(prefixText.length);
+			var hasFollowingContent = (firstNode.nextSibling != null &&
+				!elementHasClass(firstNode.nextSibling, "inlineMediaContainer") &&
+				!elementHasClass(firstNode.nextSibling, "silicon-reactions"));
+
+			if (remainderText.length === 0 && hasFollowingContent === false) {
+				return false;
+			}
+
+			var hiddenSpan = doc.createElement("span");
+			hiddenSpan.className = "silicon-reply-redundant-prefix";
+			hiddenSpan.appendChild(doc.createTextNode(prefixText));
+
+			var frag = doc.createDocumentFragment();
+			frag.appendChild(hiddenSpan);
+			if (remainderText.length > 0) {
+				frag.appendChild(doc.createTextNode(remainderText));
+			}
+
+			if (firstNode.parentNode) {
+				firstNode.parentNode.replaceChild(frag, firstNode);
+				if (lineElement.setAttribute) {
+					lineElement.setAttribute("data-silicon-reply-prefix", "1");
+				}
+				return true;
+			}
+
+			return false;
+		}
+
+		/* Case 2: Textual conversation-tracking <span class="inline_nickname">alice</span> followed by ": hello" */
+		if (firstNode.nodeType === 1 && elementHasClass(firstNode, "inline_nickname")) {
+			var spanNick = (firstNode.textContent || "").trim();
+			var modeAttr = firstNode.getAttribute ? (firstNode.getAttribute("data-mode") || "") : "";
+
+			if (modeAttr && spanNick.indexOf(modeAttr) === 0) {
+				spanNick = spanNick.slice(modeAttr.length);
+			}
+
+			if (spanNick.toLowerCase() !== nickLower) {
+				return false;
+			}
+
+			var nextNode = firstNode.nextSibling;
+
+			if (nextNode == null || nextNode.nodeType !== 3) {
+				return false;
+			}
+
+			var nextRaw = (nextNode.nodeValue != null) ? nextNode.nodeValue : (nextNode.textContent || "");
+			var sepMatch = /^([:,][\s\u00A0]+)/.exec(nextRaw);
+
+			if (sepMatch == null) {
+				return false;
+			}
+
+			firstNode.className = (firstNode.className ? firstNode.className + " " : "") + "silicon-reply-redundant-prefix";
+
+			var sepText = sepMatch[1];
+			var restText = nextRaw.slice(sepText.length);
+
+			var sepSpan = doc.createElement("span");
+			sepSpan.className = "silicon-reply-redundant-prefix";
+			sepSpan.appendChild(doc.createTextNode(sepText));
+
+			var sepFrag = doc.createDocumentFragment();
+			sepFrag.appendChild(sepSpan);
+			if (restText.length > 0) {
+				sepFrag.appendChild(doc.createTextNode(restText));
+			}
+
+			if (nextNode.parentNode) {
+				nextNode.parentNode.replaceChild(sepFrag, nextNode);
+			}
+
+			if (lineElement.setAttribute) {
+				lineElement.setAttribute("data-silicon-reply-prefix", "1");
+			}
+
+			return true;
+		}
+
+		return false;
+	}
+
 	function attachReplyChipIfNeeded(lineElement, root, doc, onJump) {
 		if (lineElement == null || lineElement.getAttribute == null || doc == null) {
 			return;
@@ -400,6 +572,10 @@
 			body.insertBefore(chip, body.firstChild);
 		} else {
 			body.appendChild(chip);
+		}
+
+		if (targetMeta && targetMeta.nickname) {
+			hideRedundantReplyMentionPrefix(lineElement, targetMeta.nickname, doc);
 		}
 
 		lineElement.setAttribute("data-silicon-reply", "1");
@@ -555,6 +731,7 @@
 			extractLineMetadata: extractLineMetadata,
 			findLineByMessageId: findLineByMessageId,
 			attachReplyChipIfNeeded: attachReplyChipIfNeeded,
+			hideRedundantReplyMentionPrefix: hideRedundantReplyMentionPrefix,
 			renderReactionsOnLine: renderReactionsOnLine
 		};
 	}
@@ -622,6 +799,9 @@
 			"  white-space: nowrap;",
 			"  overflow: hidden;",
 			"  text-overflow: ellipsis;",
+			"}",
+			".silicon-reply-redundant-prefix {",
+			"  display: none;",
 			"}",
 			/* Flash highlight when jumping to referenced message */
 			"@keyframes silicon-reply-flash-anim {",
@@ -969,6 +1149,10 @@
 			for (var i = 0; i < unresolved.length; i++) {
 				if (unresolved[i].getAttribute("data-reply-target") === msgId) {
 					populateReplyChip(unresolved[i], meta, document);
+					var replyLine = findAncestorLine(unresolved[i]);
+					if (replyLine && meta.nickname) {
+						hideRedundantReplyMentionPrefix(replyLine, meta.nickname, document);
+					}
 				}
 			}
 		}

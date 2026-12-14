@@ -458,4 +458,51 @@ FOUNDATION_EXPORT NSString * const IRCv3STSPolicyStoreUserDefaultsKey;
 - (void)resetAll;
 @end
 
+#pragma mark - IRCv3 Multiline (draft/multiline) & Reply Mention Fallback
+
+@interface IRCv3MultilineLimits : NSObject
+@property (readonly) NSUInteger maxBytes;
+@property (readonly) NSUInteger maxLines; /* 0 means no server-advertised line cap. */
+
++ (nullable instancetype)limitsWithCapabilityValue:(nullable NSString *)capabilityValue;
+@end
+
+@interface IRCv3MultilineBatchLine : NSObject
+@property (readonly, copy) NSString *text;
+@property (readonly) BOOL isConcatenation;
+
++ (instancetype)lineWithText:(NSString *)text isConcatenation:(BOOL)isConcatenation;
+@end
+
+/* Reassembles incoming draft/multiline batch lines into a single \n-separated payload. */
+FOUNDATION_EXPORT NSString *IRCv3AssembleIncomingMultilineText(NSArray<IRCv3MultilineBatchLine *> *lines);
+
+/* Splits an outgoing multi-line or long message into draft/multiline batch lines honoring
+ * maxBytes, maxLines, and UTF-8 composed-character boundaries (using concat when needed).
+ * Returns nil when the text fits a single standard PRIVMSG or exceeds server limits. */
+FOUNDATION_EXPORT NSArray<IRCv3MultilineBatchLine *> * _Nullable IRCv3BuildOutgoingMultilineLines(NSString *text,
+																								  NSUInteger maxBytes,
+																								  NSUInteger maxLines,
+																								  NSUInteger singleLineByteBudget);
+
+/* Formats the complete outgoing BATCH +ref ... / child lines / BATCH -ref wire sequence. */
+FOUNDATION_EXPORT NSArray<NSString *> * _Nullable IRCv3MultilineBatchWireLines(NSString *batchReference,
+																			   NSString *batchType,
+																			   NSString *command,
+																			   NSString *target,
+																			   NSArray<IRCv3MultilineBatchLine *> *lines,
+																			   NSDictionary<NSString *, NSString *> * _Nullable batchTags,
+																			   NSString *concatTagKey);
+
+/* Legacy-client fallback for +reply in channels: returns "<replyTargetNickname>: " when
+ * replying to another user in a channel and messageText does not already begin with their nick. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3ReplyMentionFallbackPrefix(NSString *messageText,
+																	   NSString * _Nullable replyTargetNickname,
+																	   NSString * _Nullable localNickname,
+																	   BOOL isChannel);
+FOUNDATION_EXPORT NSString *IRCv3ApplyReplyMentionFallback(NSString *messageText,
+														   NSString * _Nullable replyTargetNickname,
+														   NSString * _Nullable localNickname,
+														   BOOL isChannel);
+
 NS_ASSUME_NONNULL_END

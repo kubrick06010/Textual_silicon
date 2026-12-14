@@ -269,6 +269,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, assign) BOOL temporaryServerForceSecureConnection;
 @property (nonatomic, assign) BOOL stsUpgradeInProgress;
 @property (nonatomic, copy, nullable) NSString *stsUpgradeAttemptedHost;
+@property (nonatomic, strong, nullable) IRCv3MultilineLimits *multilineLimits;
+@property (nonatomic, copy, nullable) NSString *multilineCapabilityName;
+@property (nonatomic, assign) NSUInteger outgoingMultilineBatchSequence;
 @property (nonatomic, strong) IRCClientRequestedCommands *requestedCommands;
 @property (nonatomic, strong) IRCIsonRoundCoordinator *isonRoundCoordinator;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, IRCTimedCommand *> *timedCommands;
@@ -459,6 +462,8 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.saslScramSession = nil;
 	self.saslChunkBuffer = nil;
 	self.stsUpgradeAttemptedHost = nil;
+	self.multilineLimits = nil;
+	self.multilineCapabilityName = nil;
 	self.socket = nil;
 	self.supportInfo = nil;
 	self.timedCommands = nil;
@@ -3135,6 +3140,14 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 		stringIn = string;
 	}
 
+	/* Prefer atomic IRCv3 draft/multiline batch when sending multi-line or long
+	 unencrypted text to a channel/query on a server that negotiated multiline. */
+	if (destination.isClient == NO &&
+		[self trySendMultilineInput:stringIn asCommand:command toChannel:(IRCChannel *)destination])
+	{
+		return;
+	}
+
 	NSArray *lines = ((NSAttributedString *)stringIn).splitIntoLines;
 
 	/* Warn if the split value is above 4 lines or if the total string 
@@ -3188,6 +3201,23 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 				if (pendingDraft != nil && [self supportsIRCv3RepliesAndReactionsForChannel:channel]) {
 					pendingReplyId = pendingDraft.messageIdentifier;
+
+					/* Legacy-client fallback: prepend "<nick>: " in channels for non-action replies
+					 so clients without IRCv3 +reply preserve context and trigger highlights. */
+					if (command == IRCRemoteCommandPrivmsg && channel.isChannel) {
+						NSString *mentionPrefix =
+							IRCv3ReplyMentionFallbackPrefix(line.string,
+															pendingDraft.senderNickname,
+															self.userNickname,
+															YES);
+
+						if (mentionPrefix.length > 0) {
+							NSMutableAttributedString *prefixedLine =
+								[[NSMutableAttributedString alloc] initWithString:mentionPrefix];
+							[prefixedLine appendAttributedString:line];
+							line = [prefixedLine copy];
+						}
+					}
 				}
 
 				consumedPendingReply = YES;
@@ -3204,6 +3234,118 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
   replyToMessageIdentifier:pendingReplyId];
 		}
 	}
+}
+
+- (BOOL)trySendMultilineInput:(NSAttributedString *)stringIn
+					asCommand:(IRCRemoteCommand)command
+					toChannel:(IRCChannel *)channel
+{
+	if (stringIn.length == 0 || channel == nil || channel.isUtility) {
+		return NO;
+	}
+
+	if (command != IRCRemoteCommandPrivmsg && command != IRCRemoteCommandNotice) {
+		return NO;
+	}
+
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMultiline] == NO ||
+		self.multilineLimits == nil)
+	{
+		return NO;
+	}
+
+	if (channel.viewController.viewIsEncrypted) {
+		return NO;
+	}
+
+	NSString *rawText = stringIn.string;
+
+	if ([rawText hasPrefix:@"/"]) {
+		if ([rawText hasPrefix:@"//"] && rawText.length > 1) {
+			rawText = [rawText substringFromIndex:1];
+		} else {
+			return NO;
+		}
+	}
+
+	IRCv3ReplyDraft *pendingDraft = [self pendingReplyDraftForChannel:channel];
+	NSString *replyId = nil;
+	NSString *effectiveText = rawText;
+
+	if (pendingDraft != nil && [self supportsIRCv3RepliesAndReactionsForChannel:channel]) {
+		replyId = pendingDraft.messageIdentifier;
+
+		if (command == IRCRemoteCommandPrivmsg && channel.isChannel) {
+			effectiveText = IRCv3ApplyReplyMentionFallback(rawText,
+														   pendingDraft.senderNickname,
+														   self.userNickname,
+														   YES);
+		}
+	}
+
+	NSArray<IRCv3MultilineBatchLine *> *batchLines =
+		IRCv3BuildOutgoingMultilineLines(effectiveText,
+										 self.multilineLimits.maxBytes,
+										 self.multilineLimits.maxLines,
+										 400);
+
+	if (batchLines == nil) {
+		return NO;
+	}
+
+	NSString *batchType = (self.multilineCapabilityName.length > 0)
+		? self.multilineCapabilityName
+		: @"draft/multiline";
+	NSString *concatKey = [batchType isEqualToString:@"multiline"]
+		? @"multiline-concat"
+		: @"draft/multiline-concat";
+	NSString *commandName = (command == IRCRemoteCommandNotice) ? @"NOTICE" : @"PRIVMSG";
+	TVCLogLineType lineType = (command == IRCRemoteCommandNotice) ? TVCLogLineTypeNotice : TVCLogLineTypePrivateMessage;
+
+	self.outgoingMultilineBatchSequence += 1;
+	NSString *batchReference = [NSString stringWithFormat:@"tsml%lu", (unsigned long)self.outgoingMultilineBatchSequence];
+
+	NSDictionary<NSString *, NSString *> *batchTags = (replyId.length > 0) ? IRCv3ReplyMessageTags(replyId) : nil;
+
+	NSArray<NSString *> *wireLines = IRCv3MultilineBatchWireLines(batchReference,
+																  batchType,
+																  commandName,
+																  channel.name,
+																  batchLines,
+																  batchTags,
+																  concatKey);
+
+	if (wireLines.count == 0) {
+		return NO;
+	}
+
+	if (pendingDraft != nil) {
+		[self clearPendingReplyDraftForChannel:channel];
+	}
+
+	for (NSString *wireLine in wireLines) {
+		[self sendLine:wireLine];
+	}
+
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityEchoMessage] == NO) {
+		NSString *assembledText = IRCv3AssembleIncomingMultilineText(batchLines);
+
+		[self print:assembledText
+				 by:self.userNickname
+		  inChannel:channel
+			 asType:lineType
+			command:commandName
+		 receivedAt:[NSDate date]
+		isEncrypted:NO
+	  escapeMessage:YES
+   referenceMessage:nil
+replyToMessageIdentifier:replyId
+	completionBlock:nil];
+	}
+
+	[self processBundlesUserMessage:effectiveText command:commandName];
+
+	return YES;
 }
 
 - (void)sendText:(NSAttributedString *)string asCommand:(IRCRemoteCommand)command toChannel:(IRCChannel *)channel
@@ -6305,6 +6447,8 @@ completionBlock:completionBlock];
 	[self.saslChunkBuffer reset];
 	self.saslCanFallbackToPlain = NO;
 	self.stsUpgradeInProgress = NO;
+	self.multilineLimits = nil;
+	self.multilineCapabilityName = nil;
 
 	BOOL clearedDrafts = NO;
 
@@ -9170,6 +9314,103 @@ completionBlock:completionBlock];
 	[self recursivelyProcessBatchMessage:batchMessage depth:0];
 }
 
+- (BOOL)processIncomingMultilineBatchMessage:(IRCMessageBatchMessage *)batchMessage
+{
+	NSArray *queuedEntries = batchMessage.queuedEntries;
+
+	if (queuedEntries.count == 0) {
+		return YES;
+	}
+
+	IRCMessage *firstMessage = nil;
+	NSString *expectedCommand = nil;
+	NSString *expectedTarget = nil;
+	NSString *expectedSender = nil;
+	NSMutableArray<IRCv3MultilineBatchLine *> *multilineLines = [NSMutableArray arrayWithCapacity:queuedEntries.count];
+
+	for (id queuedEntry in queuedEntries) {
+		if ([queuedEntry isKindOfClass:[IRCMessage class]] == NO) {
+			return NO;
+		}
+
+		IRCMessage *child = (IRCMessage *)queuedEntry;
+
+		if (([child.command isEqualToString:@"PRIVMSG"] == NO &&
+			 [child.command isEqualToString:@"NOTICE"] == NO) ||
+			child.paramsCount < 2)
+		{
+			return NO;
+		}
+
+		NSString *childTarget = [child paramAt:0];
+		NSString *childSender = child.senderHostmask ?: @"";
+
+		if (firstMessage == nil) {
+			firstMessage = child;
+			expectedCommand = child.command;
+			expectedTarget = childTarget;
+			expectedSender = childSender;
+		} else if ([child.command isEqualToString:expectedCommand] == NO ||
+				   [childTarget isEqualToStringIgnoringCase:expectedTarget] == NO ||
+				   [childSender isEqualToStringIgnoringCase:expectedSender] == NO)
+		{
+			return NO;
+		}
+
+		BOOL isConcat = (child.messageTags[@"draft/multiline-concat"] != nil ||
+						 child.messageTags[@"multiline-concat"] != nil);
+
+		[multilineLines addObject:[IRCv3MultilineBatchLine lineWithText:[child paramAt:1]
+														isConcatenation:isConcat]];
+	}
+
+	if (firstMessage == nil || expectedTarget.length == 0) {
+		return NO;
+	}
+
+	NSString *assembledBody = IRCv3AssembleIncomingMultilineText(multilineLines);
+
+	NSMutableDictionary<NSString *, NSString *> *mergedTags = [NSMutableDictionary dictionary];
+
+	if (firstMessage.messageTags.count > 0) {
+		[mergedTags addEntriesFromDictionary:firstMessage.messageTags];
+	}
+
+	[mergedTags removeObjectForKey:@"batch"];
+	[mergedTags removeObjectForKey:@"draft/multiline-concat"];
+	[mergedTags removeObjectForKey:@"multiline-concat"];
+
+	if (batchMessage.batchTags.count > 0) {
+		[batchMessage.batchTags enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
+			(void)stop;
+
+			if ([key isEqualToString:@"batch"] == NO) {
+				mergedTags[key] = value;
+			}
+		}];
+	}
+
+	IRCMessageMutable *assembled = [firstMessage mutableCopy];
+	assembled.params = @[expectedTarget, assembledBody];
+	assembled.messageTags = (mergedTags.count > 0) ? [mergedTags copy] : nil;
+	assembled.batchToken = batchMessage.parentBatchMessage.batchToken;
+
+	NSString *batchTimeValue = batchMessage.batchTags[@"time"];
+
+	if (batchTimeValue.length > 0) {
+		NSDate *parsedBatchTime = IRCv3ParseISOTimestamp(batchTimeValue);
+
+		if (parsedBatchTime != nil) {
+			assembled.receivedAt = parsedBatchTime;
+			assembled.isHistoric = YES;
+		}
+	}
+
+	[self processIncomingMessage:[assembled copy]];
+
+	return YES;
+}
+
 - (void)recursivelyProcessBatchMessage:(IRCMessageBatchMessage *)batchMessage depth:(NSInteger)recursionDepth
 {
 	NSParameterAssert(batchMessage != nil);
@@ -9178,13 +9419,23 @@ completionBlock:completionBlock];
 		return;
 	}
 
-	NSArray *queuedEntries = batchMessage.queuedEntries;
+	BOOL handledAsMultiline = NO;
 
-	for (id queuedEntry in queuedEntries) {
-		if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
-			[self processIncomingMessage:queuedEntry];
-		} else if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
-			[self recursivelyProcessBatchMessage:queuedEntry depth:(recursionDepth + 1)];
+	if ([batchMessage.batchType isEqualToStringIgnoringCase:@"draft/multiline"] ||
+		[batchMessage.batchType isEqualToStringIgnoringCase:@"multiline"])
+	{
+		handledAsMultiline = [self processIncomingMultilineBatchMessage:batchMessage];
+	}
+
+	if (handledAsMultiline == NO) {
+		NSArray *queuedEntries = batchMessage.queuedEntries;
+
+		for (id queuedEntry in queuedEntries) {
+			if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
+				[self processIncomingMessage:queuedEntry];
+			} else if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
+				[self recursivelyProcessBatchMessage:queuedEntry depth:(recursionDepth + 1)];
+			}
 		}
 	}
 
@@ -9347,6 +9598,12 @@ completionBlock:completionBlock];
 
 			break;
 		}
+		case ClientIRCv3SupportedCapabilityMultiline:
+		{
+			stringValue = @"multiline";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityMessageTags:
 		{
 			stringValue = @"message-tags";
@@ -9499,6 +9756,10 @@ completionBlock:completionBlock];
 		return ClientIRCv3SupportedCapabilityInviteNotify;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]) {
 		return ClientIRCv3SupportedCapabilityMultiPrefix;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"multiline"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"draft/multiline"])
+	{
+		return ClientIRCv3SupportedCapabilityMultiline;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"message-tags"]) {
 		return ClientIRCv3SupportedCapabilityMessageTags;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"labeled-response"]) {
@@ -9567,6 +9828,7 @@ completionBlock:completionBlock];
 	appendValue(ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL);
 	appendValue(ClientIRCv3SupportedCapabilityLabeledResponse);
 	appendValue(ClientIRCv3SupportedCapabilityMessageTags);
+	appendValue(ClientIRCv3SupportedCapabilityMultiline);
 	appendValue(ClientIRCv3SupportedCapabilityMultiPrefix);
 	appendValue(ClientIRCv3SupportedCapabilityPlayback);
 	appendValue(ClientIRCv3SupportedCapabilityReadMarker);
@@ -9652,6 +9914,7 @@ completionBlock:completionBlock];
 	 [capabilityString isEqualToStringIgnoringCase:@"chathistory"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"chghost"]					||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/chathistory"]		||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/multiline"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/read-marker"]		||
 	 [capabilityString isEqualToStringIgnoringCase:@"extended-join"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"extended-monitor"]			||
@@ -9660,6 +9923,7 @@ completionBlock:completionBlock];
 	 [capabilityString isEqualToStringIgnoringCase:@"invite-notify"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"labeled-response"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"message-tags"]				||
+	 [capabilityString isEqualToStringIgnoringCase:@"multiline"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"multi-prefix"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"read-marker"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"sasl"]						||
@@ -9721,8 +9985,21 @@ completionBlock:completionBlock];
 
 	if (enabled) {
 		[self enableCapability:capability];
+
+		if (capability == ClientIRCv3SupportedCapabilityMultiline) {
+			NSString *capName = capabilityString.lowercaseString;
+			NSString *capValue = [self capabilityValueForName:capName];
+
+			self.multilineCapabilityName = capName;
+			self.multilineLimits = [IRCv3MultilineLimits limitsWithCapabilityValue:capValue];
+		}
 	} else {
 		[self disableCapability:capability];
+
+		if (capability == ClientIRCv3SupportedCapabilityMultiline) {
+			self.multilineCapabilityName = nil;
+			self.multilineLimits = nil;
+		}
 	}
 }
 
@@ -9749,6 +10026,14 @@ completionBlock:completionBlock];
 		}
 
 		return;
+	}
+
+	if ([token.name isEqualToStringIgnoringCase:@"draft/multiline"] ||
+		[token.name isEqualToStringIgnoringCase:@"multiline"])
+	{
+		if ([IRCv3MultilineLimits limitsWithCapabilityValue:token.value] == nil) {
+			return;
+		}
 	}
 
 	ClientIRCv3SupportedCapability capability = [self capabilityFromStringValue:token.name];
@@ -10219,6 +10504,8 @@ completionBlock:completionBlock];
 	/* Manage properties */
 	self.isLoggedIn = YES;
 	self.stsUpgradeAttemptedHost = nil;
+	self.multilineLimits = nil;
+	self.multilineCapabilityName = nil;
 	[self.capabilityNegotiator markRegistrationCompleted];
 	[self _syncIRCv3InteractionStateForAllChannels];
 
@@ -13034,6 +13321,8 @@ completionBlock:completionBlock];
 
 	if (self.stsUpgradeInProgress == NO) {
 		self.stsUpgradeAttemptedHost = nil;
+	self.multilineLimits = nil;
+	self.multilineCapabilityName = nil;
 	}
 
 	[RZNotificationCenter() postNotificationName:IRCClientWillDisconnectNotification object:self];
