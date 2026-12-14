@@ -178,6 +178,7 @@
 						elementHasClass(child, "silicon-reply-ref") ||
 						elementHasClass(child, "silicon-reactions") ||
 						elementHasClass(child, "silicon-hover-actions") ||
+						elementHasClass(child, "silicon-unsent-badge") ||
 						elementHasClass(child, "inlineMediaContainer"))
 					{
 						continue;
@@ -226,11 +227,15 @@
 
 		var body = getMessageBodyContainer(lineElement);
 		var preview = normalizeSnippet(collectVisibleMessageText(body), MAX_SNIPPET_LENGTH);
+		var rawTimestamp = lineElement.getAttribute("data-timestamp");
+		var parsedTimestamp = rawTimestamp ? Number(rawTimestamp) : 0;
+		var timestamp = (isFinite(parsedTimestamp) && parsedTimestamp > 0) ? parsedTimestamp : 0;
 
 		return {
 			messageId: msgId,
 			nickname: nickname,
-			preview: preview
+			preview: preview,
+			timestamp: timestamp
 		};
 	}
 
@@ -276,6 +281,7 @@
 					if (elementHasClass(child, "silicon-reply-ref") ||
 						elementHasClass(child, "silicon-reactions") ||
 						elementHasClass(child, "silicon-hover-actions") ||
+						elementHasClass(child, "silicon-unsent-badge") ||
 						elementHasClass(child, "senderContainer"))
 					{
 						continue;
@@ -551,6 +557,121 @@
 		lineElement.setAttribute("data-silicon-cc", "1");
 	}
 
+	/* --- DOM transform: Offline unsent badge & Resend action ----------- */
+
+	function attachUnsentBadgeIfNeeded(lineElement, doc, onResend) {
+		if (lineElement == null || lineElement.getAttribute == null || doc == null) {
+			return false;
+		}
+
+		if (lineElement.getAttribute("data-silicon-unsent-rendered") === "1") {
+			return false;
+		}
+
+		var token = lineElement.getAttribute("data-unsent-token");
+
+		if (!token) {
+			return false;
+		}
+
+		var body = getMessageBodyContainer(lineElement);
+
+		if (body == null) {
+			return false;
+		}
+
+		if (lineElement.classList && lineElement.classList.add) {
+			lineElement.classList.add("silicon-unsent-line");
+		} else if (!elementHasClass(lineElement, "silicon-unsent-line")) {
+			lineElement.className = (lineElement.className ? (lineElement.className + " ") : "") + "silicon-unsent-line";
+		}
+
+		var badge = doc.createElement("span");
+		badge.className = "silicon-unsent-badge";
+		badge.setAttribute("data-unsent-badge", token);
+
+		var status = doc.createElement("span");
+		status.className = "silicon-unsent-label";
+		status.appendChild(doc.createTextNode("Not sent"));
+		badge.appendChild(status);
+
+		var sep = doc.createElement("span");
+		sep.className = "silicon-unsent-sep";
+		sep.appendChild(doc.createTextNode(" \u00B7 "));
+		badge.appendChild(sep);
+
+		var btn = doc.createElement("button");
+		btn.type = "button";
+		btn.className = "silicon-unsent-resend-btn";
+		btn.setAttribute("data-unsent-token", token);
+		btn.setAttribute("title", "Resend message");
+		btn.appendChild(doc.createTextNode("Resend"));
+
+		if (typeof onResend === "function" && btn.addEventListener) {
+			btn.addEventListener("click", function (ev) {
+				if (ev && ev.stopPropagation) {
+					ev.stopPropagation();
+				}
+				onResend(token);
+			});
+		}
+
+		badge.appendChild(btn);
+		body.appendChild(badge);
+		lineElement.setAttribute("data-silicon-unsent-rendered", "1");
+
+		return true;
+	}
+
+	function markUnsentLineResolved(root, token, doc) {
+		if (!token || root == null || root.querySelectorAll == null) {
+			return false;
+		}
+
+		var lines = root.querySelectorAll("div.line[data-unsent-token]");
+		var updated = false;
+
+		for (var i = 0; i < lines.length; i++) {
+			var line = lines[i];
+
+			if (!line.getAttribute || line.getAttribute("data-unsent-token") !== token) {
+				continue;
+			}
+
+			if (line.removeAttribute) {
+				line.removeAttribute("data-unsent-token");
+			} else if (line.setAttribute) {
+				line.setAttribute("data-unsent-token", "");
+			}
+
+			if (line.classList && line.classList.remove) {
+				line.classList.remove("silicon-unsent-line");
+			}
+
+			var badge = line.querySelector ? line.querySelector(".silicon-unsent-badge") : null;
+
+			if (badge) {
+				while (badge.firstChild) {
+					badge.removeChild(badge.firstChild);
+				}
+
+				if (badge.classList && badge.classList.add) {
+					badge.classList.add("silicon-unsent-resolved");
+				} else {
+					badge.className = "silicon-unsent-badge silicon-unsent-resolved";
+				}
+
+				if (doc && doc.createTextNode) {
+					badge.appendChild(doc.createTextNode("Resent"));
+				}
+			}
+
+			updated = true;
+		}
+
+		return updated;
+	}
+
 	/* --- Node export (tests) ------------------------------------------- */
 
 	if (typeof module !== "undefined" && module.exports) {
@@ -562,7 +683,9 @@
 			extractLineMetadata: extractLineMetadata,
 			findLineByMessageId: findLineByMessageId,
 			attachReplyChipIfNeeded: attachReplyChipIfNeeded,
-			renderReactionsOnLine: renderReactionsOnLine
+			renderReactionsOnLine: renderReactionsOnLine,
+			attachUnsentBadgeIfNeeded: attachUnsentBadgeIfNeeded,
+			markUnsentLineResolved: markUnsentLineResolved
 		};
 	}
 
@@ -764,6 +887,52 @@
 			".silicon-emoji-more {",
 			"  font-size: 13px;",
 			"  opacity: 0.78;",
+			"}",
+			/* Offline unsent message indicator & inline Resend action */
+			"div.line.silicon-unsent-line .message {",
+			"  opacity: 0.72;",
+			"}",
+			".silicon-unsent-badge {",
+			"  display: inline-flex;",
+			"  align-items: center;",
+			"  gap: 2px;",
+			"  margin-left: 8px;",
+			"  padding: 1px 7px;",
+			"  border-radius: 999px;",
+			"  border: 1px solid rgba(255, 149, 0, 0.45);",
+			"  background-color: rgba(255, 149, 0, 0.12);",
+			"  font-family: -apple-system, BlinkMacSystemFont, sans-serif;",
+			"  font-size: 0.82em;",
+			"  line-height: 1.35;",
+			"  vertical-align: baseline;",
+			"  user-select: none;",
+			"  -webkit-user-select: none;",
+			"}",
+			".silicon-unsent-badge.silicon-unsent-resolved {",
+			"  border-color: rgba(127, 127, 127, 0.28);",
+			"  background-color: rgba(127, 127, 127, 0.10);",
+			"  opacity: 0.7;",
+			"}",
+			".silicon-unsent-label {",
+			"  color: #d97706;",
+			"  font-weight: 500;",
+			"}",
+			"body[data-appearance=\"dark\"] .silicon-unsent-label {",
+			"  color: #fbbf24;",
+			"}",
+			".silicon-unsent-resend-btn {",
+			"  border: 0;",
+			"  background: transparent;",
+			"  color: #3884ff;",
+			"  font-family: inherit;",
+			"  font-size: inherit;",
+			"  font-weight: 600;",
+			"  padding: 0 2px;",
+			"  cursor: pointer;",
+			"  text-decoration: underline;",
+			"}",
+			".silicon-unsent-resend-btn:hover {",
+			"  opacity: 0.82;",
 			"}"
 		].join("\n");
 
@@ -824,7 +993,7 @@
 				return;
 			}
 
-			postToNative("beginReplyToMessage", [meta.messageId, meta.nickname, meta.preview]);
+			postToNative("beginReplyToMessage", [meta.messageId, meta.nickname, meta.preview, meta.timestamp]);
 		}
 
 		function triggerReaction(messageId, emoji) {
@@ -980,6 +1149,14 @@
 			}
 		}
 
+		function triggerResend(token) {
+			if (!token) {
+				return;
+			}
+
+			postToNative("resendUnsentMessage", [token]);
+		}
+
 		function enhanceLine(lineElement) {
 			if (lineElement == null || lineElement.getAttribute == null) {
 				return;
@@ -988,6 +1165,7 @@
 			processLineElement(lineElement, document);
 			attachReplyChipIfNeeded(lineElement, getBuffer(), document, jumpToMessage);
 			attachHoverActionsIfNeeded(lineElement);
+			attachUnsentBadgeIfNeeded(lineElement, document, triggerResend);
 			resolvePendingReplyChipsForTarget(lineElement);
 
 			var msgId = lineElement.getAttribute("data-msgid");
@@ -1079,6 +1257,10 @@
 
 			jumpToMessage: function (messageId) {
 				return jumpToMessage(messageId);
+			},
+
+			markUnsentResolved: function (token) {
+				return markUnsentLineResolved(getBuffer(), token, document);
 			}
 		};
 
@@ -1134,7 +1316,7 @@
 					var meta = line ? extractLineMetadata(line) : null;
 
 					if (meta) {
-						postToNative("setContextMessage", [meta.messageId, meta.nickname, meta.preview]);
+						postToNative("setContextMessage", [meta.messageId, meta.nickname, meta.preview, meta.timestamp]);
 					} else {
 						postToNative("setContextMessage", [null]);
 					}

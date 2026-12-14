@@ -79,6 +79,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)navigateToTreeItemWithIdentifier:(NSString *)identifier;
 - (void)navigateToTreeItem:(IRCTreeItem *)item;
 
+- (void)searchCurrentViewForString:(nullable NSString *)searchPhrase;
+
 - (IBAction)emptyAction:(id)sender TEXTUAL_DEPRECATED("Do not target this method");
 @end
 

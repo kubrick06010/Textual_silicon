@@ -104,6 +104,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 				[menuItems addObject:newItem];
 			}
+
+			[menuItems addObject:[NSMenuItem separatorItem]];
+
+			NSMenuItem *searchByNickItem =
+			[NSMenuItem menuItemWithTitle:[NSString stringWithFormat:@"Search Messages by %@", self.nickname]
+								   target:self
+								   action:@selector(searchMessagesByNickname:)];
+			searchByNickItem.representedObject = [self.nickname copy];
+
+			[menuItems addObject:searchByNickItem];
 		}
 
 		self.nickname = nil;
@@ -197,6 +207,7 @@ NS_ASSUME_NONNULL_BEGIN
 		NSMenuItem *inspectElementItem = nil;
 		NSMenuItem *lookupInDictionaryItem = nil;
 		NSMenuItem *searchWithGoogleItem = nil;
+		NSMenuItem *translateItem = nil;
 
 		for (NSMenuItem *item in defaultMenuItems) {
 			if (item.tag == _WebKit2MenuItemTagLookupInDictionary) {
@@ -205,6 +216,8 @@ NS_ASSUME_NONNULL_BEGIN
 				inspectElementItem = [item copy];
 			} else if (item.tag == _WebKit2MenuItemTagSearchWithGoogle) {
 				searchWithGoogleItem = [item copy];
+			} else if ([item.identifier isEqualToString:@"WKMenuItemIdentifierTranslate"]) {
+				translateItem = [item copy];
 			}
 		}
 
@@ -215,17 +228,31 @@ NS_ASSUME_NONNULL_BEGIN
 				if (searchWithGoogleItem != nil) {
 					[menuItems addObject:searchWithGoogleItem];
 
+					if (translateItem != nil) {
+						[menuItems addObject:translateItem];
+						translateItem = nil;
+					}
+
 					continue;
 				}
 			} else if (newItem.tag == MTWKGeneralLookUpInDictionary) {
 				if (lookupInDictionaryItem != nil) {
 					[menuItems addObject:lookupInDictionaryItem];
 
+					if (translateItem != nil) {
+						[menuItems addObject:translateItem];
+						translateItem = nil;
+					}
+
 					continue;
 				}
 			}
 
 			[menuItems addObject:newItem];
+		}
+
+		if (translateItem != nil) {
+			[menuItems insertObject:translateItem atIndex:0];
 		}
 
 		if ([TPCPreferences developerModeEnabled]) {
@@ -460,6 +487,17 @@ NS_ASSUME_NONNULL_BEGIN
 	} else {
 		handleResponse([alert runModal]);
 	}
+}
+
+- (void)searchMessagesByNickname:(NSMenuItem *)sender
+{
+	NSString *nickname = sender.representedObject;
+
+	if ([nickname isKindOfClass:[NSString class]] == NO || nickname.length == 0) {
+		return;
+	}
+
+	[menuController() searchCurrentViewForString:nickname];
 }
 
 - (void)openWebpage:(NSURL *)webpageURL

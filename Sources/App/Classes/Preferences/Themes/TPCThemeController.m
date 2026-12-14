@@ -685,6 +685,17 @@ typedef NSMutableDictionary	<NSString *, TPCTheme *> 	*TPCThemeControllerThemeLi
 
 - (void)applicationAppearanceChanged:(NSNotification *)notification
 {
+	NSString *desiredThemeName = [TPCPreferences effectiveThemeName];
+
+	if (desiredThemeName.length > 0 &&
+		[self.cachedThemeName isEqualToString:desiredThemeName] == NO &&
+		[self themeExists:desiredThemeName])
+	{
+		[TPCPreferences performReloadAction:TPCPreferencesReloadActionStyle];
+
+		return;
+	}
+
 	[self.theme updateAppearance];
 }
 
@@ -769,9 +780,16 @@ typedef NSMutableDictionary	<NSString *, TPCTheme *> 	*TPCThemeControllerThemeLi
 
 - (void)reload
 {
-	NSString *themeName = [TPCPreferences themeName];
+	NSString *themeName = [TPCPreferences effectiveThemeName];
 
 	TPCTheme *theme = [self themeNamed:themeName createIfNecessary:YES];
+
+	if (theme == nil && [themeName isEqualToString:[TPCPreferences themeName]] == NO) {
+		LogToConsoleInfo("Configured dark-mode style '%{public}@' is unavailable; falling back to primary style", themeName);
+
+		themeName = [TPCPreferences themeName];
+		theme = [self themeNamed:themeName createIfNecessary:YES];
+	}
 
 	NSAssert1((theme != nil), @"Missing style resource files: %@", themeName);
 

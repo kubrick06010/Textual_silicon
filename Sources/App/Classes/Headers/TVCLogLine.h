@@ -95,6 +95,7 @@ typedef NS_ENUM(NSUInteger, TVCLogLineMemberType) {
 @property (readonly, copy) NSString *uniqueIdentifier;
 @property (readonly, copy, nullable) NSString *messageIdentifier; /* IRCv3 @msgid tag, if present */
 @property (readonly, copy, nullable) NSString *replyToMessageIdentifier; /* IRCv3 @+reply tag, if present */
+@property (readonly, copy, nullable) NSString *unsentToken; /* Non-nil for offline-typed messages eligible for Resend */
 @property (readonly) TVCLogLineType lineType;
 @property (readonly) TVCLogLineMemberType memberType;
 @property (readonly, copy, nullable) NSArray<NSString *> *highlightKeywords;
@@ -133,6 +134,7 @@ typedef NS_ENUM(NSUInteger, TVCLogLineMemberType) {
 @property (nonatomic, copy, readwrite, nullable) NSDictionary<NSString *, id> *rendererAttributes;
 @property (nonatomic, copy, readwrite, nullable) NSString *messageIdentifier;
 @property (nonatomic, copy, readwrite, nullable) NSString *replyToMessageIdentifier;
+@property (nonatomic, copy, readwrite, nullable) NSString *unsentToken;
 @end
 
 NS_ASSUME_NONNULL_END

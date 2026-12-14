@@ -626,6 +626,22 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 		}]];
 	}
 
+	BOOL isStaleQuote = NO;
+	NSString *relativeAge = IRCv3FormatRelativeMessageAge(draft.messageTimestamp,
+														  [NSDate timeIntervalSince1970],
+														  &isStaleQuote);
+
+	if (relativeAge.length > 0) {
+		NSString *ageSuffix = [NSString stringWithFormat:@" \u00B7 %@", relativeAge];
+
+		[title appendAttributedString:[[NSAttributedString alloc] initWithString:ageSuffix
+																	  attributes:@{
+			NSFontAttributeName : (isStaleQuote ? boldFont : regularFont),
+			NSForegroundColorAttributeName : (isStaleQuote ? [NSColor systemOrangeColor] : [NSColor tertiaryLabelColor]),
+			NSParagraphStyleAttributeName : paragraphStyle
+		}]];
+	}
+
 	self.replyComposerSummaryButton.attributedTitle = title;
 	self.replyComposerBarView.hidden = NO;
 	self.replyComposerBarHeightConstraint.constant = TVCMainWindowReplyComposerBarHeight;
@@ -1068,6 +1084,10 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 	[self registerSelector:@selector(inputHistoryUp:) character:'p' modifiers:NSEventModifierFlagControl];
 	[self registerSelector:@selector(inputHistoryDown:)	character:'n' modifiers:NSEventModifierFlagControl];
 
+	for (UniChar digit = '1'; digit <= '9'; digit++) {
+		[self registerSelector:@selector(selectChannelByShortcut:) character:digit modifiers:NSEventModifierFlagCommand];
+	}
+
 	/* Text field keyboard shortcuts */
 	[self registerInputSelector:@selector(sendControlEnterMessageMaybe:) key:TXKeyEnterCode modifiers:NSEventModifierFlagControl];
 
@@ -1295,6 +1315,45 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 - (void)selectPreviousWindow:(NSEvent *)e
 {
 	[self navigateToNextEntry:NO];
+}
+
+- (void)selectChannelByShortcut:(NSEvent *)e
+{
+	NSString *chars = e.charactersIgnoringModifiers;
+
+	if (chars.length != 1) {
+		return;
+	}
+
+	unichar digit = [chars characterAtIndex:0];
+
+	if (digit < '1' || digit > '9') {
+		return;
+	}
+
+	NSUInteger targetIndex = (NSUInteger)(digit - '1');
+	NSUInteger channelIndex = 0;
+	NSInteger rowCount = self.serverList.numberOfRows;
+
+	for (NSInteger row = 0; row < rowCount; row++) {
+		id item = [self.serverList itemAtRow:row];
+
+		if (item == nil) {
+			continue;
+		}
+
+		if ([item isChannel] == NO && [item isPrivateMessage] == NO) {
+			continue;
+		}
+
+		if (channelIndex == targetIndex) {
+			[self select:item];
+
+			return;
+		}
+
+		channelIndex += 1;
+	}
 }
 
 #pragma mark -

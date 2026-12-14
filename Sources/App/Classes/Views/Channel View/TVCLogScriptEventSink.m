@@ -858,6 +858,12 @@ NS_ASSUME_NONNULL_BEGIN
 					return [argument isKindOfClass:[NSString class]];
 				}
 
+				if (argumentIndex == 3) {
+					return ([argument isKindOfClass:[NSNull class]] ||
+							[argument isKindOfClass:[NSNumber class]] ||
+							[argument isKindOfClass:[NSString class]]);
+				}
+
 				return ([argument isKindOfClass:[NSNull class]] ||
 						[argument isKindOfClass:[NSString class]]);
 			}];
@@ -895,8 +901,26 @@ NS_ASSUME_NONNULL_BEGIN
 			  withSelector:@selector(_setContextMessage:)
 	  minimumArgumentCount:1
 			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				if (argumentIndex == 3) {
+					return ([argument isKindOfClass:[NSNull class]] ||
+							[argument isKindOfClass:[NSNumber class]] ||
+							[argument isKindOfClass:[NSString class]]);
+				}
+
 				return ([argument isKindOfClass:[NSNull class]] ||
 						[argument isKindOfClass:[NSString class]]);
+			}];
+}
+
+- (void)resendUnsentMessage:(id)inputData inWebView:(id)webView
+{
+	[self processInputData:inputData
+				 forCaller:@"app.resendUnsentMessage()"
+				 inWebView:webView
+			  withSelector:@selector(_resendUnsentMessage:)
+	  minimumArgumentCount:1
+			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				return [argument isKindOfClass:[NSString class]];
 			}];
 }
 
@@ -1608,6 +1632,25 @@ static NSString * _Nullable TVCLogScriptPlainStringArgument(NSArray *arguments, 
 	return [value isKindOfClass:[NSString class]] ? value : nil;
 }
 
+static NSTimeInterval TVCLogScriptTimestampArgument(NSArray *arguments, NSUInteger index)
+{
+	if (index >= arguments.count) {
+		return 0.0;
+	}
+
+	id value = arguments[index];
+
+	if ([value isKindOfClass:[NSNumber class]]) {
+		return ((NSNumber *)value).doubleValue;
+	}
+
+	if ([value isKindOfClass:[NSString class]]) {
+		return ((NSString *)value).doubleValue;
+	}
+
+	return 0.0;
+}
+
 - (void)_beginReplyToMessage:(TVCLogScriptEventSinkContext *)context
 {
 	IRCClient *client = context.associatedClient;
@@ -1621,6 +1664,7 @@ static NSString * _Nullable TVCLogScriptPlainStringArgument(NSArray *arguments, 
 	NSString *messageIdentifier = TVCLogScriptPlainStringArgument(arguments, 0);
 	NSString *senderNickname = TVCLogScriptPlainStringArgument(arguments, 1);
 	NSString *messagePreview = TVCLogScriptPlainStringArgument(arguments, 2);
+	NSTimeInterval messageTimestamp = TVCLogScriptTimestampArgument(arguments, 3);
 
 	if (messageIdentifier.length == 0) {
 		return;
@@ -1628,7 +1672,8 @@ static NSString * _Nullable TVCLogScriptPlainStringArgument(NSArray *arguments, 
 
 	IRCv3ReplyDraft *draft = [IRCv3ReplyDraft draftWithMessageIdentifier:messageIdentifier
 														  senderNickname:senderNickname
-														  messagePreview:messagePreview];
+														  messagePreview:messagePreview
+														messageTimestamp:messageTimestamp];
 
 	if (draft != nil) {
 		[client setPendingReplyDraft:draft forChannel:channel];
@@ -1688,11 +1733,31 @@ static NSString * _Nullable TVCLogScriptPlainStringArgument(NSArray *arguments, 
 
 	NSString *senderNickname = TVCLogScriptPlainStringArgument(arguments, 1);
 	NSString *messagePreview = TVCLogScriptPlainStringArgument(arguments, 2);
+	NSTimeInterval messageTimestamp = TVCLogScriptTimestampArgument(arguments, 3);
 
 	context.webViewPolicy.contextMessageDraft =
 	[IRCv3ReplyDraft draftWithMessageIdentifier:messageIdentifier
 								 senderNickname:senderNickname
-								 messagePreview:messagePreview];
+								 messagePreview:messagePreview
+							   messageTimestamp:messageTimestamp];
+}
+
+- (void)_resendUnsentMessage:(TVCLogScriptEventSinkContext *)context
+{
+	IRCClient *client = context.associatedClient;
+	IRCChannel *channel = context.associatedChannel;
+
+	if (client == nil || channel == nil) {
+		return;
+	}
+
+	NSString *token = TVCLogScriptPlainStringArgument(context.arguments, 0);
+
+	if (token.length == 0) {
+		return;
+	}
+
+	[client resendUnsentMessageWithToken:token inChannel:channel];
 }
 
 @end

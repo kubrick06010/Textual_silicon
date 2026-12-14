@@ -89,6 +89,7 @@ NSString * const TVCLogRendererConfigurationMemberTypeAttribute = @"TVCLogRender
 NSString * const TVCLogRendererConfigurationHighlightKeywordsAttribute = @"TVCLogRendererConfigurationHighlightKeywordsAttribute";
 NSString * const TVCLogRendererConfigurationExcludedKeywordsAttribute = @"TVCLogRendererConfigurationExcludedKeywordsAttribute";
 NSString * const TVCLogRendererConfigurationDoNotEscapeBodyAttribute = @"TVCLogRendererConfigurationDoNotEscapeBodyAttribute";
+NSString * const TVCLogRendererConfigurationForceHighlightAttribute = @"TVCLogRendererConfigurationForceHighlightAttribute";
 
 NSString * const TVCLogRendererConfigurationAttributedStringPreferredFontAttribute = @"TVCLogRendererConfigurationAttributedStringPreferredFontAttribute";
 NSString * const TVCLogRendererConfigurationAttributedStringPreferredFontColorAttribute = @"TVCLogRendererConfigurationAttributedStringPreferredFontColorAttribute";
@@ -337,11 +338,13 @@ NSString * const TVCLogRendererResultsOriginalBodyWithoutEffectsAttribute = @"TV
 		return;
 	}
 
+	BOOL forceHighlight = [self->_rendererAttributes boolForKey:TVCLogRendererConfigurationForceHighlightAttribute];
+
 	id excludedKeywords = [self->_rendererAttributes arrayForKey:TVCLogRendererConfigurationExcludedKeywordsAttribute];
 	id highlightKeywords = [self->_rendererAttributes arrayForKey:TVCLogRendererConfigurationHighlightKeywordsAttribute];
 
 	if ([highlightKeywords count] == 0) {
-		self->_outputDictionary[TVCLogRendererResultsKeywordMatchFoundAttribute] = @(NO);
+		self->_outputDictionary[TVCLogRendererResultsKeywordMatchFoundAttribute] = @(forceHighlight);
 
 		return;
 	}
@@ -372,7 +375,7 @@ NSString * const TVCLogRendererResultsOriginalBodyWithoutEffectsAttribute = @"TV
 		}
 	}
 
-	self->_outputDictionary[TVCLogRendererResultsKeywordMatchFoundAttribute] = @(foundKeyword);
+	self->_outputDictionary[TVCLogRendererResultsKeywordMatchFoundAttribute] = @(foundKeyword || forceHighlight);
 }
 
 - (BOOL)matchKeywordsUsingNormalMatching:(NSArray<NSString *> *)keywords excludedRanges:(NSArray<NSValue *> *)excludedRanges
@@ -562,7 +565,9 @@ NSString * const TVCLogRendererResultsOriginalBodyWithoutEffectsAttribute = @"TV
 	/* Calculate how much of the message is just nicknames.
 	 This is used when trying to stop highlight spam.
 	 Textual counts anything above 75% spam. */
-	if ([TPCPreferences automaticallyDetectHighlightSpam]) {
+	if ([TPCPreferences automaticallyDetectHighlightSpam] &&
+		[self->_rendererAttributes boolForKey:TVCLogRendererConfigurationForceHighlightAttribute] == NO)
+	{
 		double nicknamePercent = (((double)totalNicknameLength / bodyLength) * 100.0);
 
 		if ((nicknamePercent > 75.0 && totalNicknameCount > 10) ||

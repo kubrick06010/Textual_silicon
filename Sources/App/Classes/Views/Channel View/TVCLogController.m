@@ -1894,6 +1894,10 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 		templateAttributes[@"replyToMessageIdentifier"] = logLine.replyToMessageIdentifier;
 	}
 
+	if (logLine.unsentToken.length > 0) {
+		templateAttributes[@"unsentToken"] = logLine.unsentToken;
+	}
+
 	templateAttributes[@"lineRenderTime"] = @([NSDate timeIntervalSince1970]);
 
 	// ---- //
@@ -2185,6 +2189,15 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	}
 
 	[self evaluateFunction:@"SiliconIRCv3.jumpToMessage" withArguments:@[messageIdentifier]];
+}
+
+- (void)markUnsentMessageResolvedForToken:(NSString *)token
+{
+	if (self.terminating || self.viewIsLoaded == NO || token.length == 0) {
+		return;
+	}
+
+	[self evaluateFunction:@"SiliconIRCv3.markUnsentResolved" withArguments:@[token]];
 }
 
 - (void)logViewWebViewClosedUnexpectedly

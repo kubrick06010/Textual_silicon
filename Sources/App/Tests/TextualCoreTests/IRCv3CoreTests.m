@@ -890,4 +890,161 @@
 	XCTAssertEqualObjects(wire[3], @"BATCH -tsml1");
 }
 
+#pragma mark - Block 6: Own Message Tracker, Relative Age, Disabled Caps, Reconnect Policy, Unsent Store
+
+- (void)testReplyDraftTimestampAndRelativeMessageAge
+{
+	IRCv3ReplyDraft *legacyDraft = [IRCv3ReplyDraft draftWithMessageIdentifier:@"m-1"
+																senderNickname:@"alice"
+																messagePreview:@"hello"];
+	XCTAssertNotNil(legacyDraft);
+	XCTAssertEqual(legacyDraft.messageTimestamp, 0.0);
+
+	IRCv3ReplyDraft *timedDraft = [IRCv3ReplyDraft draftWithMessageIdentifier:@"m-2"
+															   senderNickname:@"alice"
+															   messagePreview:@"older msg"
+															 messageTimestamp:1700000000.0];
+	XCTAssertNotNil(timedDraft);
+	XCTAssertEqualWithAccuracy(timedDraft.messageTimestamp, 1700000000.0, 0.001);
+
+	BOOL isStale = YES;
+	XCTAssertNil(IRCv3FormatRelativeMessageAge(0.0, 1700000500.0, &isStale));
+	XCTAssertFalse(isStale);
+
+	/* Under 60 seconds -> nil */
+	XCTAssertNil(IRCv3FormatRelativeMessageAge(1700000000.0, 1700000045.0, &isStale));
+	XCTAssertFalse(isStale);
+
+	/* 12 minutes -> "12m ago", not stale */
+	XCTAssertEqualObjects(IRCv3FormatRelativeMessageAge(1700000000.0, 1700000720.0, &isStale), @"12m ago");
+	XCTAssertFalse(isStale);
+
+	/* 2 hours -> "2h ago", stale */
+	XCTAssertEqualObjects(IRCv3FormatRelativeMessageAge(1700000000.0, 1700007200.0, &isStale), @"2h ago");
+	XCTAssertTrue(isStale);
+
+	/* 3 days -> "3d ago", stale */
+	XCTAssertEqualObjects(IRCv3FormatRelativeMessageAge(1700000000.0, 1700260000.0, &isStale), @"3d ago");
+	XCTAssertTrue(isStale);
+}
+
+- (void)testOwnMessageTrackerBoundedAndCaseInsensitive
+{
+	IRCv3OwnMessageTracker *tracker = [[IRCv3OwnMessageTracker alloc] initWithCapacityPerTarget:2];
+
+	[tracker recordOwnMessageIdentifier:@"m1" forTarget:@"#Dev"];
+	[tracker recordOwnMessageIdentifier:@"m2" forTarget:@"#dev"];
+	XCTAssertTrue([tracker isOwnMessageIdentifier:@"m1" forTarget:@"#DEV"]);
+	XCTAssertTrue([tracker isOwnMessageIdentifier:@"m2" forTarget:@"#dev"]);
+	XCTAssertFalse([tracker isOwnMessageIdentifier:@"m1" forTarget:@"#other"]);
+
+	/* Evicts oldest (m1) when exceeding capacity 2 */
+	[tracker recordOwnMessageIdentifier:@"m3" forTarget:@"#dev"];
+	XCTAssertFalse([tracker isOwnMessageIdentifier:@"m1" forTarget:@"#dev"]);
+	XCTAssertTrue([tracker isOwnMessageIdentifier:@"m2" forTarget:@"#dev"]);
+	XCTAssertTrue([tracker isOwnMessageIdentifier:@"m3" forTarget:@"#dev"]);
+
+	[tracker clearTarget:@"#DEV"];
+	XCTAssertFalse([tracker isOwnMessageIdentifier:@"m2" forTarget:@"#dev"]);
+}
+
+- (void)testDisabledCapabilitiesNormalizationAndDraftEquivalence
+{
+	XCTAssertEqualObjects(IRCv3NormalizeCapabilityName(@"  ~DRAFT/ChatHistory=100 "), @"draft/chathistory");
+	XCTAssertEqualObjects(IRCv3NormalizeCapabilityName(@"-sts=port=6697"), @"sts");
+	XCTAssertNil(IRCv3NormalizeCapabilityName(@"   "));
+	XCTAssertNil(IRCv3NormalizeCapabilityName(@"two words"));
+
+	NSArray<NSString *> *normalized = IRCv3NormalizedDisabledCapabilities((@[ @"  Draft/Multiline ", @"multiline", @"DRAFT/MULTILINE", @"" ]));
+	XCTAssertEqualObjects(normalized, ((@[ @"draft/multiline", @"multiline" ])));
+
+	NSArray<NSString *> *disabled = @[ @"chathistory", @"draft/multiline" ];
+	XCTAssertTrue(IRCv3IsCapabilityDisabled(@"draft/chathistory", disabled));
+	XCTAssertTrue(IRCv3IsCapabilityDisabled(@"CHATHISTORY", disabled));
+	XCTAssertTrue(IRCv3IsCapabilityDisabled(@"multiline", disabled));
+	XCTAssertTrue(IRCv3IsCapabilityDisabled(@"draft/multiline=max-bytes=4096", disabled));
+	XCTAssertFalse(IRCv3IsCapabilityDisabled(@"message-tags", disabled));
+}
+
+- (void)testReconnectPolicyBackoffWakeAndFatalSuppression
+{
+	IRCv3ReconnectPolicy *policy = [IRCv3ReconnectPolicy new];
+
+	/* Exponential backoff capped at 300s */
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 20.0);
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 40.0);
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 80.0);
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 160.0);
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 300.0);
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 300.0);
+
+	/* Sleep deferral yields 8s wake delay once */
+	[policy markReconnectDeferredForSleep];
+	XCTAssertTrue(policy.hasPendingReconnectAfterWake);
+	XCTAssertEqual([policy consumeWakeDelayIfPending], IRCv3ReconnectPostWakeDelay);
+	XCTAssertFalse(policy.hasPendingReconnectAfterWake);
+	XCTAssertEqual([policy consumeWakeDelayIfPending], 0.0);
+
+	/* Fatal suppression halts future backoff and wake retries until manual connect */
+	[policy markFatalErrorWithReason:@"banned from server (465)"];
+	XCTAssertTrue(policy.suppressedDueToFatalError);
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 0.0);
+	[policy markReconnectDeferredForSleep];
+	XCTAssertEqual([policy consumeWakeDelayIfPending], 0.0);
+
+	/* Manual connect resets everything */
+	[policy resetForManualConnect];
+	XCTAssertFalse(policy.suppressedDueToFatalError);
+	XCTAssertEqual([policy nextDelayForReconnectAttempt], 20.0);
+
+	/* Fatal error classifiers */
+	NSString *reason = nil;
+	XCTAssertTrue(IRCv3IsFatalAuthOrBanNumeric(464, &reason));
+	XCTAssertNotNil(reason);
+	XCTAssertTrue(IRCv3IsFatalAuthOrBanNumeric(465, &reason));
+	XCTAssertTrue(IRCv3IsFatalAuthOrBanNumeric(902, &reason));
+	XCTAssertFalse(IRCv3IsFatalAuthOrBanNumeric(433, &reason));
+
+	XCTAssertTrue(IRCv3IsFatalDisconnectErrorMessage(@"Closing Link: user (K-lined: abuse)", &reason));
+	XCTAssertTrue(IRCv3IsFatalDisconnectErrorMessage(@"Closing Link: user (Excess Flood)", &reason));
+	XCTAssertTrue(IRCv3IsFatalDisconnectErrorMessage(@"Closing Link: user (You are banned from this server)", &reason));
+	XCTAssertFalse(IRCv3IsFatalDisconnectErrorMessage(@"Closing Link: user (Ping timeout: 240 seconds)", &reason));
+	XCTAssertFalse(IRCv3IsFatalDisconnectErrorMessage(@"Closing Link: user (Connection reset by peer)", &reason));
+}
+
+- (void)testUnsentMessageStoreBoundedLifecycle
+{
+	IRCv3UnsentMessageStore *store = [[IRCv3UnsentMessageStore alloc] initWithCapacity:2];
+
+	NSString *t1 = [store storeMessageText:@"first offline"
+								targetName:@"#dev"
+								commandTag:100
+				  replyToMessageIdentifier:@"m-42"];
+	NSString *t2 = [store storeMessageText:@"second offline"
+								targetName:@"#dev"
+								commandTag:100
+				  replyToMessageIdentifier:nil];
+	XCTAssertNotNil(t1);
+	XCTAssertNotNil(t2);
+	XCTAssertEqualObjects([store recordForToken:t1].replyToMessageIdentifier, @"m-42");
+
+	/* Evicts oldest when exceeding capacity 2 */
+	NSString *t3 = [store storeMessageText:@"third offline"
+								targetName:@"#ops"
+								commandTag:100
+				  replyToMessageIdentifier:nil];
+	XCTAssertNil([store recordForToken:t1]);
+	XCTAssertNotNil([store recordForToken:t2]);
+	XCTAssertNotNil([store recordForToken:t3]);
+
+	/* Consume removes and returns record once */
+	IRCv3UnsentMessageRecord *consumed = [store consumeRecordForToken:t2];
+	XCTAssertEqualObjects(consumed.text, @"second offline");
+	XCTAssertNil([store recordForToken:t2]);
+
+	/* Target cleanup */
+	[store removeRecordsForTarget:@"#OPS"];
+	XCTAssertNil([store recordForToken:t3]);
+}
+
 @end
