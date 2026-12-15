@@ -1271,6 +1271,14 @@
 	XCTAssertNil(IRCv3AwayMessageToRestoreOnReconnect(YES, NO, @"Lunch"));
 	XCTAssertNil(IRCv3AwayMessageToRestoreOnReconnect(YES, YES, @"  "));
 	XCTAssertNil(IRCv3AwayMessageToRestoreOnReconnect(YES, YES, @"bad\nline"));
+
+	/* Failed reconnect attempts before 001 must not wipe the pending away message */
+	NSString *pending = IRCv3NextAwayCommentToRestoreOnDisconnect(YES, YES, YES, @"Lunch", nil);
+	XCTAssertEqualObjects(pending, @"Lunch");
+	XCTAssertEqualObjects(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, NO, NO, @"Lunch", pending), @"Lunch");
+	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(NO, NO, NO, @"Lunch", pending));
+	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, YES, NO, @"Lunch", pending));
+	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, NO, NO, @"Lunch", @"bad\r\n"));
 }
 
 @end

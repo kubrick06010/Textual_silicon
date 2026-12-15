@@ -791,4 +791,12 @@ FOUNDATION_EXPORT NSString * _Nullable IRCv3AwayMessageToRestoreOnReconnect(BOOL
 																			BOOL wasAway,
 																			NSString * _Nullable lastAwayMessage);
 
+/* Computes the away comment to carry across a disconnect. Preserves pendingAwayComment when a
+ reconnect attempt fails before registration completed (wasLoggedIn == NO). */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3NextAwayCommentToRestoreOnDisconnect(BOOL stayAwayEnabled,
+																				   BOOL wasLoggedIn,
+																				   BOOL wasAway,
+																				   NSString * _Nullable lastAwayMessage,
+																				   NSString * _Nullable pendingAwayComment);
+
 NS_ASSUME_NONNULL_END

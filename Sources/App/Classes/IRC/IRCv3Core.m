@@ -5372,17 +5372,32 @@ NSString * _Nullable IRCv3ChannelContextFromTags(NSDictionary<NSString *, NSStri
 
 NSString * _Nullable IRCv3AwayMessageToRestoreOnReconnect(BOOL stayAwayEnabled, BOOL wasAway, NSString * _Nullable lastAwayMessage)
 {
-	if (stayAwayEnabled == NO || wasAway == NO) {
+	if (stayAwayEnabled == NO || wasAway == NO || [lastAwayMessage isKindOfClass:[NSString class]] == NO) {
 		return nil;
 	}
 
-	NSString *message = _IRCv3TrimmedNonEmpty(lastAwayMessage);
-
-	if (message == nil || _IRCv3StringHasForbiddenCharacters(message)) {
+	if (_IRCv3StringHasForbiddenCharacters(lastAwayMessage)) {
 		return nil;
 	}
 
-	return message;
+	return _IRCv3TrimmedNonEmpty(lastAwayMessage);
+}
+
+NSString * _Nullable IRCv3NextAwayCommentToRestoreOnDisconnect(BOOL stayAwayEnabled,
+																   BOOL wasLoggedIn,
+																   BOOL wasAway,
+																   NSString * _Nullable lastAwayMessage,
+																   NSString * _Nullable pendingAwayComment)
+{
+	if (stayAwayEnabled == NO) {
+		return nil;
+	}
+
+	if (wasLoggedIn || wasAway) {
+		return IRCv3AwayMessageToRestoreOnReconnect(YES, wasAway, lastAwayMessage);
+	}
+
+	return IRCv3AwayMessageToRestoreOnReconnect(YES, YES, pendingAwayComment);
 }
 
 NS_ASSUME_NONNULL_END

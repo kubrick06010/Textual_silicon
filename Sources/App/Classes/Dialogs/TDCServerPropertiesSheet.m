@@ -614,6 +614,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)buildProfileContentView
 {
 	NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 600.0, 460.0)];
+	rootView.translatesAutoresizingMaskIntoConstraints = NO;
 
 	/* Avatar */
 	self.profileAvatarURLField = [self profileTextFieldWithPlaceholder:@"https://example.com/me.png"];
@@ -1298,6 +1299,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)underlyingConfigurationChanged:(NSNotification *)notification
 {
 	IRCClient *client = notification.object;
+
+	if ([notification.userInfo[@"ircv3AccountRegistration"] boolValue]) {
+		NSString *password = (client.config.nicknamePassword ?: @"");
+
+		self.config.nicknamePassword = password;
+		self.nicknamePasswordTextField.stringValue = password;
+
+		return;
+	}
 
 	NSWindow *window = self.sheet.deepestWindow;
 	

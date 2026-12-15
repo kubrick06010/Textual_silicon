@@ -511,6 +511,11 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 - (void)updateConfig:(IRCClientConfig *)config updateSelection:(BOOL)updateSelection
 {
+	[self _updateConfig:config updateSelection:updateSelection notificationUserInfo:nil];
+}
+
+- (void)_updateConfig:(IRCClientConfig *)config updateSelection:(BOOL)updateSelection notificationUserInfo:(nullable NSDictionary *)notificationUserInfo
+{
 	NSParameterAssert(config != nil);
 
 	if (self.isTerminating) {
@@ -665,7 +670,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self _ircv3PublishProfileMetadataIfNeeded];
 
 	/* Post notification */
-	[RZNotificationCenter() postNotificationName:IRCClientConfigurationWasUpdatedNotification object:self];
+	[RZNotificationCenter() postNotificationName:IRCClientConfigurationWasUpdatedNotification object:self userInfo:notificationUserInfo];
 }
 
 - (void)reloadServerListItems
@@ -6741,6 +6746,8 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	self.autojoinDelayedWarningCount = 0;
 
+	BOOL wasLoggedIn = self.isLoggedIn;
+
 	self.isConnected = NO;
 	self.isConnecting = NO;
 	self.isLoggedIn = NO;
@@ -6754,8 +6761,13 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	self.serverHasNickServ = NO;
 	self.userIsIdentifiedWithNickServ = NO;
 
-	/* Remember away state so it can be restored after reconnecting (draft/pre-away when available). */
-	self.awayCommentToRestore = IRCv3AwayMessageToRestoreOnReconnect(self.config.stayAwayOnReconnect, self.userIsAway, self.lastAwayComment);
+	/* Remember away state so it can be restored after reconnecting (draft/pre-away when available),
+	 preserving any pending away comment if a reconnect attempt fails before registration. */
+	self.awayCommentToRestore = IRCv3NextAwayCommentToRestoreOnDisconnect(self.config.stayAwayOnReconnect,
+																		  wasLoggedIn,
+																		  self.userIsAway,
+																		  self.lastAwayComment,
+																		  self.awayCommentToRestore);
 	self.awayRestoreSentBeforeRegistration = NO;
 
 	self.publishedProfileMetadata = nil;
@@ -17240,7 +17252,9 @@ present_error:
 
 					mutableConfig.nicknamePassword = password;
 
-					[self updateConfig:mutableConfig];
+					[self _updateConfig:mutableConfig
+						updateSelection:NO
+				   notificationUserInfo:@{ @"ircv3AccountRegistration" : @YES }];
 				}
 
 				[self _presentIRCv3AccountRegistrationAlertWithTitle:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Account \u201C%@\u201D is registered"), reply.accountName]

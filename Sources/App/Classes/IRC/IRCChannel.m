@@ -312,7 +312,15 @@ NSString * const IRCChannelConfigurationWasUpdatedNotification = @"IRCChannelCon
 
 	self.config = mutableConfig;
 
-	[self reopenLogFileIfNeeded];
+	/* reopenIfNeeded skips reopening on the same day, so force reopen when
+	 a log file is already open so subsequent lines write to the new channel name. */
+	if ([TPCPreferences logToDiskIsEnabled] && self.isUtility == NO) {
+		if (self.logFile.filePath != nil) {
+			[self.logFile reopen];
+		}
+	} else {
+		[self closeLogFile];
+	}
 }
 
 - (void)setTopic:(nullable NSString *)topic
