@@ -94,7 +94,11 @@ typedef NS_OPTIONS(NSUInteger, ClientIRCv3SupportedCapability) {
 	ClientIRCv3SupportedCapabilityReadMarker			= 1UL << 34, // YES if draft/read-marker or read-marker CAP supported
 	ClientIRCv3SupportedCapabilitySTS					= 1UL << 35, // YES if IRCv3 sts policy is active on this connection
 	// Bit 36 is reserved for internal SASL SCRAM-SHA-256 capability flag in IRCClientPrivate.h
-	ClientIRCv3SupportedCapabilityMultiline				= 1UL << 37  // YES if draft/multiline or multiline CAP supported
+	ClientIRCv3SupportedCapabilityMultiline				= 1UL << 37, // YES if draft/multiline or multiline CAP supported
+	ClientIRCv3SupportedCapabilityMetadata				= 1UL << 38, // YES if draft/metadata-2 CAP supported
+	ClientIRCv3SupportedCapabilityMessageRedaction		= 1UL << 39, // YES if draft/message-redaction CAP supported
+	ClientIRCv3SupportedCapabilityChannelRename			= 1UL << 40, // YES if draft/channel-rename CAP supported
+	ClientIRCv3SupportedCapabilityPreAway				= 1UL << 41  // YES if draft/pre-away CAP supported
 };
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientConfigurationWasUpdatedNotification;

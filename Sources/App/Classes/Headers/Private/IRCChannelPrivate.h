@@ -59,6 +59,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSDictionary<NSString *, id> *)configurationDictionary;
 
+/* IRCv3 draft/channel-rename: unlike -setName:, also renames channels. */
+- (void)renameChannelTo:(NSString *)name;
+
 #if TEXTUAL_BUILT_WITH_ADVANCED_ENCRYPTION == 1
 - (void)noteEncryptionStateDidChange;
 #endif

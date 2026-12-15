@@ -298,6 +298,23 @@ NSString * const IRCChannelConfigurationWasUpdatedNotification = @"IRCChannelCon
 	self.config = mutableConfig;
 }
 
+- (void)renameChannelTo:(NSString *)name
+{
+	NSParameterAssert(name != nil);
+
+	if (name.length == 0 || [self.name isEqualToString:name]) {
+		return;
+	}
+
+	IRCChannelConfigMutable *mutableConfig = [self.config mutableCopy];
+
+	mutableConfig.channelName = name;
+
+	self.config = mutableConfig;
+
+	[self reopenLogFileIfNeeded];
+}
+
 - (void)setTopic:(nullable NSString *)topic
 {
 	if (self->_topic != topic) {

@@ -107,6 +107,8 @@ TEXTUAL_EXTERN BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLin
 
 - (void)syncIRCv3InteractionState;
 - (void)updateReactions:(NSArray<NSDictionary<NSString *, id> *> *)reactions forMessageIdentifier:(NSString *)messageIdentifier;
+- (void)updateIRCv3Profile:(NSDictionary<NSString *, id> *)profile;
+- (void)markIRCv3MessageRedacted:(NSString *)messageIdentifier redactedBy:(nullable NSString *)redactedBy reason:(nullable NSString *)reason;
 - (void)jumpToMessageIdentifier:(NSString *)messageIdentifier;
 - (void)markUnsentMessageResolvedForToken:(NSString *)token;
 - (void)performIRCv3KeyboardNavigationCommand:(NSString *)command;

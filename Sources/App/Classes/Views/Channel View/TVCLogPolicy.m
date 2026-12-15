@@ -199,6 +199,26 @@ NS_ASSUME_NONNULL_BEGIN
 			reactItem.submenu = reactSubmenu;
 
 			[menuItems addObject:reactItem];
+
+			/* IRCv3 draft/message-redaction: delete our own messages */
+			if (contextMessageDraft.senderNickname.length > 0 &&
+				[associatedClient nicknameIsMyself:contextMessageDraft.senderNickname] &&
+				[associatedClient supportsIRCv3MessageRedactionForChannel:associatedChannel])
+			{
+				NSMenuItem *deleteItem =
+				[NSMenuItem menuItemWithTitle:TXLocalizationNotNeeded(@"Delete Message\u2026")
+									   target:self
+									   action:@selector(deleteContextMessage:)];
+
+				deleteItem.representedObject = @{
+					@"client" : associatedClient,
+					@"channel" : associatedChannel,
+					@"draft" : contextMessageDraft
+				};
+
+				[menuItems addObject:deleteItem];
+			}
+
 			[menuItems addObject:[NSMenuItem separatorItem]];
 		}
 
@@ -445,6 +465,83 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 
 	[self promptCustomReactionForClient:client channel:channel messageIdentifier:draft.messageIdentifier];
+}
+
+- (void)deleteContextMessage:(NSMenuItem *)sender
+{
+	NSDictionary<NSString *, id> *payload = sender.representedObject;
+
+	if ([payload isKindOfClass:[NSDictionary class]] == NO) {
+		return;
+	}
+
+	IRCClient *client = payload[@"client"];
+	IRCChannel *channel = payload[@"channel"];
+	IRCv3ReplyDraft *draft = payload[@"draft"];
+
+	if ([client isKindOfClass:[IRCClient class]] == NO ||
+		[channel isKindOfClass:[IRCChannel class]] == NO ||
+		[draft isKindOfClass:[IRCv3ReplyDraft class]] == NO)
+	{
+		return;
+	}
+
+	[self confirmRedactionForClient:client
+							channel:channel
+				  messageIdentifier:draft.messageIdentifier
+					 messagePreview:draft.messagePreview];
+}
+
+- (void)confirmRedactionForClient:(IRCClient *)client
+						  channel:(IRCChannel *)channel
+				messageIdentifier:(NSString *)messageIdentifier
+				   messagePreview:(nullable NSString *)messagePreview
+{
+	NSParameterAssert(client != nil);
+	NSParameterAssert(channel != nil);
+	NSParameterAssert(messageIdentifier != nil);
+
+	if ([client supportsIRCv3MessageRedactionForChannel:channel] == NO) {
+		return;
+	}
+
+	NSString *informativeText = [NSString stringWithFormat:TXLocalizationNotNeeded(@"Everyone in %@ whose app supports deletion will see \u201CMessage deleted\u201D in its place. Other apps and logs may still keep a copy."), channel.name];
+
+	if (messagePreview.length > 0) {
+		informativeText = [informativeText stringByAppendingFormat:@"\n\n\u201C%@\u201D", messagePreview];
+	}
+
+	NSAlert *alert = [NSAlert new];
+	alert.alertStyle = NSAlertStyleWarning;
+	alert.messageText = TXLocalizationNotNeeded(@"Delete this message?");
+	alert.informativeText = informativeText;
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Delete")];
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Cancel")];
+
+	if (@available(macOS 11.0, *)) {
+		alert.buttons.firstObject.hasDestructiveAction = YES;
+	}
+
+	NSTextField *reasonField = [[NSTextField alloc] initWithFrame:NSMakeRect(0.0, 0.0, 260.0, 24.0)];
+	reasonField.placeholderString = TXLocalizationNotNeeded(@"Reason (optional)");
+	alert.accessoryView = reasonField;
+	alert.window.initialFirstResponder = reasonField;
+
+	NSWindow *hostWindow = mainWindow();
+
+	void (^handleResponse)(NSModalResponse) = ^(NSModalResponse response) {
+		if (response != NSAlertFirstButtonReturn) {
+			return;
+		}
+
+		[client redactMessageIdentifier:messageIdentifier inChannel:channel reason:reasonField.stringValue];
+	};
+
+	if (hostWindow != nil) {
+		[alert beginSheetModalForWindow:hostWindow completionHandler:handleResponse];
+	} else {
+		handleResponse([alert runModal]);
+	}
 }
 
 - (void)promptCustomReactionForClient:(IRCClient *)client channel:(IRCChannel *)channel messageIdentifier:(NSString *)messageIdentifier

@@ -2154,6 +2154,15 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	[self evaluateFunction:@"SiliconIRCv3.setEnabled" withArguments:@[@(enabled)]];
 
+	BOOL redactionEnabled = (enabled && [client supportsIRCv3MessageRedactionForChannel:channel]);
+
+	[self evaluateFunction:@"SiliconIRCv3.setRedactionEnabled" withArguments:@[@(redactionEnabled)]];
+
+	if (client != nil && channel != nil) {
+		[client syncIRCv3ProfilesForChannel:channel];
+		[client syncIRCv3RedactionsForChannel:channel];
+	}
+
 	if (enabled) {
 		NSArray<NSString *> *trackedIds = [client trackedReactionMessageIdentifiersInChannel:channel];
 
@@ -2178,6 +2187,29 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	}
 
 	[self evaluateFunction:@"SiliconIRCv3.updateReactions" withArguments:@[messageIdentifier, reactions]];
+}
+
+- (void)updateIRCv3Profile:(NSDictionary<NSString *, id> *)profile
+{
+	NSParameterAssert(profile != nil);
+
+	if (self.terminating || self.backingView == nil) {
+		return;
+	}
+
+	[self evaluateFunction:@"SiliconIRCv3.updateProfile" withArguments:@[profile]];
+}
+
+- (void)markIRCv3MessageRedacted:(NSString *)messageIdentifier redactedBy:(nullable NSString *)redactedBy reason:(nullable NSString *)reason
+{
+	NSParameterAssert(messageIdentifier != nil);
+
+	if (self.terminating || self.backingView == nil || messageIdentifier.length == 0) {
+		return;
+	}
+
+	[self evaluateFunction:@"SiliconIRCv3.markRedacted"
+			 withArguments:@[messageIdentifier, (redactedBy ?: [NSNull null]), (reason ?: [NSNull null])]];
 }
 
 - (void)jumpToMessageIdentifier:(NSString *)messageIdentifier

@@ -54,6 +54,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)topicBarDoubleClicked;
 
 - (void)promptCustomReactionForClient:(IRCClient *)client channel:(IRCChannel *)channel messageIdentifier:(NSString *)messageIdentifier;
+- (void)confirmRedactionForClient:(IRCClient *)client
+						  channel:(IRCChannel *)channel
+				messageIdentifier:(NSString *)messageIdentifier
+				   messagePreview:(nullable NSString *)messagePreview;
 
 - (void)webView2:(WKWebView *)webView logView:(TVCLogView *)logView didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential *credential))completionHandler;
 - (void)webView2:(WKWebView *)webView logView:(TVCLogView *)logView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler;
