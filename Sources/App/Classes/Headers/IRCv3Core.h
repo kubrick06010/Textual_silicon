@@ -593,4 +593,202 @@ FOUNDATION_EXPORT NSUInteger const IRCv3UnsentMessageStoreDefaultCapacity;
 - (void)resetAll;
 @end
 
+#pragma mark - IRCv3 Metadata (draft/metadata-2)
+
+FOUNDATION_EXPORT NSString * const IRCv3MetadataKeyAvatar;		// "avatar"
+FOUNDATION_EXPORT NSString * const IRCv3MetadataKeyDisplayName;	// "display-name"
+FOUNDATION_EXPORT NSString * const IRCv3MetadataKeyColor;		// "color"
+FOUNDATION_EXPORT NSString * const IRCv3MetadataKeyStatus;		// "status"
+FOUNDATION_EXPORT NSString * const IRCv3MetadataKeyHomepage;	// "homepage"
+
+FOUNDATION_EXPORT NSUInteger const IRCv3MetadataMaximumURLLength;
+FOUNDATION_EXPORT NSUInteger const IRCv3MetadataMaximumDisplayNameLength;
+FOUNDATION_EXPORT NSUInteger const IRCv3MetadataMaximumStatusLength;
+
+/* Profile keys Textual Silicon publishes and subscribes to, in a stable order. */
+FOUNDATION_EXPORT NSArray<NSString *> *IRCv3MetadataProfileKeys(void);
+
+/* YES for an absolute https:// URL with a host and no whitespace or control characters. */
+FOUNDATION_EXPORT BOOL IRCv3IsValidAvatarURLString(NSString * _Nullable urlString);
+
+/* Normalizes #rgb / #rrggbb (case-insensitive) to lowercase #rrggbb, else nil. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3NormalizedMetadataColor(NSString * _Nullable colorString);
+
+/* Returns a trimmed, validated value for a known profile key, or nil when invalid or empty.
+ Unknown keys are accepted when they contain no control characters and fit in 300 characters. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3SanitizedMetadataValue(NSString *key, NSString * _Nullable value);
+
+/* Keeps only profile keys with valid values. Keys are lowercased. */
+FOUNDATION_EXPORT NSDictionary<NSString *, NSString *> *IRCv3SanitizedMetadataProfile(NSDictionary * _Nullable profile);
+
+/* Raw METADATA * SET lines needed to move from `published` to `profile`.
+ A key present in `published` but missing from `profile` is cleared with "METADATA * SET <key>". */
+FOUNDATION_EXPORT NSArray<NSString *> *IRCv3MetadataSetCommandLines(NSDictionary<NSString *, NSString *> * _Nullable profile,
+																   NSDictionary<NSString *, NSString *> * _Nullable published);
+
+/* "METADATA * SUB key1 key2 …" or nil when keys is empty. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3MetadataSubscribeCommandLine(NSArray<NSString *> * _Nullable keys);
+
+@interface IRCv3MetadataCapability : NSObject
+@property (readonly) BOOL beforeConnect;
+@property (readonly) NSUInteger maximumSubscriptions;	// 0 = unspecified
+@property (readonly) NSUInteger maximumKeys;			// 0 = unspecified
+@property (readonly) NSUInteger maximumValueBytes;		// 0 = unspecified
+
++ (instancetype)capabilityWithValue:(nullable NSString *)value;
+@end
+
+@interface IRCv3MetadataEvent : NSObject
+@property (readonly, copy) NSString *target;
+@property (readonly, copy) NSString *key;				// lowercased
+@property (readonly, copy) NSString *visibility;
+@property (readonly, copy, nullable) NSString *value;	// nil when the key was removed
+
+/* METADATA <target> <key> <visibility> [:<value>] */
++ (nullable instancetype)eventWithMetadataParameters:(NSArray<NSString *> *)parameters;
+
+/* RPL_KEYVALUE (761): <client> <target> <key> <visibility> [:<value>] */
++ (nullable instancetype)eventWithKeyValueNumericParameters:(NSArray<NSString *> *)parameters;
+
+/* RPL_KEYNOTSET (766): <client> <target> <key> :<message> */
++ (nullable instancetype)eventWithKeyNotSetNumericParameters:(NSArray<NSString *> *)parameters;
+@end
+
+#pragma mark - IRCv3 Avatars
+
+typedef NS_ENUM(NSUInteger, IRCv3AvatarDisplayPolicy) {
+	IRCv3AvatarDisplayPolicyNever = 0,
+	IRCv3AvatarDisplayPolicyPrivateConversations = 1,
+	IRCv3AvatarDisplayPolicyEveryone = 2
+};
+
+FOUNDATION_EXPORT NSUInteger const IRCv3AvatarMaximumByteCount;
+
+/* The local user's own avatar is always shown; others follow the policy. */
+FOUNDATION_EXPORT BOOL IRCv3ShouldDisplayAvatar(IRCv3AvatarDisplayPolicy policy, BOOL isPrivateConversation, BOOL isLocalUser);
+
+/* Detects PNG, JPEG, GIF or WebP from magic bytes. Anything else (SVG, HTML…) returns nil. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3SniffedAvatarMIMEType(NSData * _Nullable data);
+
+/* data:<mime>;base64,… for an acceptable avatar payload, else nil. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3AvatarDataURIForData(NSData * _Nullable data);
+
+typedef void (^IRCv3AvatarCacheCompletionBlock)(NSString * _Nullable dataURI);
+
+/* In-memory avatar cache. Fetches only https URLs over an ephemeral session (no cookies,
+ no credentials), refuses non-https redirects, payloads over IRCv3AvatarMaximumByteCount
+ and anything that is not a sniffed raster image. Completion runs on the main queue. */
+@interface IRCv3AvatarCache : NSObject
+@property (readonly) NSUInteger count;
+@property (readonly) NSUInteger byteCount;
+
++ (instancetype)sharedCache;
+
+- (nullable NSString *)cachedDataURIForURLString:(nullable NSString *)urlString;
+- (void)fetchDataURIForURLString:(NSString *)urlString completion:(IRCv3AvatarCacheCompletionBlock)completion;
+- (void)removeAll;
+@end
+
+#pragma mark - IRCv3 Message Redaction (draft/message-redaction)
+
+@interface IRCv3RedactEvent : NSObject
+@property (readonly, copy) NSString *target;
+@property (readonly, copy) NSString *messageIdentifier;
+@property (readonly, copy, nullable) NSString *reason;
+
+/* REDACT <target> <msgid> [:<reason>] */
++ (nullable instancetype)eventWithParameters:(NSArray<NSString *> *)parameters;
+@end
+
+/* "REDACT <target> <msgid>[ :<reason>]" or nil for invalid input. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3RedactCommandLine(NSString *target,
+															  NSString *messageIdentifier,
+															  NSString * _Nullable reason);
+
+/* "Message deleted by bob" when the redactor is the author (or unknown author),
+ "Message removed by ana" otherwise, plus ". Reason: …" when a reason is present. */
+FOUNDATION_EXPORT NSString *IRCv3RedactionPlaceholderText(NSString * _Nullable redactedBy,
+														  NSString * _Nullable originalSender,
+														  NSString * _Nullable reason);
+
+FOUNDATION_EXPORT NSUInteger const IRCv3RedactionTrackerDefaultCapacityPerTarget;
+
+@interface IRCv3RedactionTracker : NSObject
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacity NS_DESIGNATED_INITIALIZER;
+
+/* Returns NO when the message was already recorded as redacted. */
+- (BOOL)recordRedactionOfMessageIdentifier:(NSString *)messageIdentifier
+								  inTarget:(NSString *)targetName
+								redactedBy:(nullable NSString *)redactedBy
+									reason:(nullable NSString *)reason;
+- (BOOL)hasRedactionForMessageIdentifier:(NSString *)messageIdentifier inTarget:(NSString *)targetName;
+
+/* Oldest first. Each entry has "msgid" and, when known, "by" and "reason". */
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)redactionsInTarget:(NSString *)targetName;
+- (void)renameTarget:(NSString *)oldTargetName to:(NSString *)newTargetName;
+- (void)clearTarget:(NSString *)targetName;
+- (void)resetAll;
+@end
+
+#pragma mark - IRCv3 Channel Rename (draft/channel-rename)
+
+@interface IRCv3RenameEvent : NSObject
+@property (readonly, copy) NSString *oldChannelName;
+@property (readonly, copy) NSString *channelName;
+@property (readonly, copy, nullable) NSString *reason;
+
+/* RENAME <old> <new> [:<reason>] */
++ (nullable instancetype)eventWithParameters:(NSArray<NSString *> *)parameters;
+@end
+
+#pragma mark - IRCv3 Account Registration (draft/account-registration)
+
+@interface IRCv3AccountRegistrationCapability : NSObject
+@property (readonly) BOOL beforeConnect;
+@property (readonly) BOOL emailRequired;
+@property (readonly) BOOL customAccountName;
+
++ (instancetype)capabilityWithValue:(nullable NSString *)value;
+@end
+
+typedef NS_ENUM(NSUInteger, IRCv3AccountRegistrationReplyKind) {
+	IRCv3AccountRegistrationReplyKindUnknown = 0,
+	IRCv3AccountRegistrationReplyKindRegistered,
+	IRCv3AccountRegistrationReplyKindVerificationRequired,
+	IRCv3AccountRegistrationReplyKindVerified
+};
+
+@interface IRCv3AccountRegistrationReply : NSObject
+@property (readonly) IRCv3AccountRegistrationReplyKind kind;
+@property (readonly, copy) NSString *accountName;
+@property (readonly, copy, nullable) NSString *message;
+
+/* REGISTER SUCCESS|VERIFICATION_REQUIRED <account> :<message>, VERIFY SUCCESS <account> :<message> */
++ (nullable instancetype)replyWithCommand:(NSString *)command parameters:(NSArray<NSString *> *)parameters;
+@end
+
+/* "REGISTER <account> <email|*> :<password>" or nil for invalid input. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3RegisterCommandLine(NSString *accountName,
+																NSString * _Nullable email,
+																NSString *password);
+
+/* "VERIFY <account> <code>" or nil for invalid input. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3VerifyCommandLine(NSString *accountName, NSString *code);
+
+#pragma mark - IRCv3 Channel Context (+draft/channel-context)
+
+FOUNDATION_EXPORT NSString * const IRCv3ChannelContextTagName;
+
+/* Channel named by +draft/channel-context when it starts with one of channelPrefixes
+ (defaults to "#" and "&"), else nil. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3ChannelContextFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags,
+																   NSArray<NSString *> * _Nullable channelPrefixes);
+
+#pragma mark - IRCv3 Pre-Away (draft/pre-away)
+
+/* Away message to restore after a reconnect, or nil when nothing should be restored. */
+FOUNDATION_EXPORT NSString * _Nullable IRCv3AwayMessageToRestoreOnReconnect(BOOL stayAwayEnabled,
+																			BOOL wasAway,
+																			NSString * _Nullable lastAwayMessage);
+
 NS_ASSUME_NONNULL_END

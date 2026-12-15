@@ -4238,4 +4238,1151 @@ NSUInteger const IRCv3UnsentMessageStoreDefaultCapacity = 64;
 
 @end
 
+
+#pragma mark - Shared Block 7 helpers
+
+static BOOL _IRCv3StringHasForbiddenCharacters(NSString *string)
+{
+	static NSCharacterSet *forbidden = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		NSMutableCharacterSet *set = [[NSCharacterSet controlCharacterSet] mutableCopy];
+		[set addCharactersInRange:NSMakeRange(0x2028, 2)]; // line/paragraph separators
+		forbidden = [set copy];
+	});
+
+	return ([string rangeOfCharacterFromSet:forbidden].location != NSNotFound);
+}
+
+static BOOL _IRCv3IsPlainToken(NSString * _Nullable string)
+{
+	if (string.length == 0 || [string hasPrefix:@":"]) {
+		return NO;
+	}
+
+	if ([string rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) {
+		return NO;
+	}
+
+	return (_IRCv3StringHasForbiddenCharacters(string) == NO);
+}
+
+static NSString * _Nullable _IRCv3TrimmedNonEmpty(NSString * _Nullable string)
+{
+	if ([string isKindOfClass:[NSString class]] == NO) {
+		return nil;
+	}
+
+	NSString *trimmed = [string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	return (trimmed.length > 0 ? trimmed : nil);
+}
+
+static NSString * _Nullable _IRCv3TrailingText(NSString * _Nullable string)
+{
+	if (string.length == 0 || _IRCv3StringHasForbiddenCharacters(string)) {
+		return nil;
+	}
+
+	return string;
+}
+
+#pragma mark - IRCv3 Metadata (draft/metadata-2)
+
+NSString * const IRCv3MetadataKeyAvatar = @"avatar";
+NSString * const IRCv3MetadataKeyDisplayName = @"display-name";
+NSString * const IRCv3MetadataKeyColor = @"color";
+NSString * const IRCv3MetadataKeyStatus = @"status";
+NSString * const IRCv3MetadataKeyHomepage = @"homepage";
+
+NSUInteger const IRCv3MetadataMaximumURLLength = 512;
+NSUInteger const IRCv3MetadataMaximumDisplayNameLength = 64;
+NSUInteger const IRCv3MetadataMaximumStatusLength = 300;
+
+NSArray<NSString *> *IRCv3MetadataProfileKeys(void)
+{
+	return @[IRCv3MetadataKeyAvatar,
+			 IRCv3MetadataKeyDisplayName,
+			 IRCv3MetadataKeyColor,
+			 IRCv3MetadataKeyStatus,
+			 IRCv3MetadataKeyHomepage];
+}
+
+static BOOL _IRCv3IsValidWebURLString(NSString * _Nullable urlString, BOOL requireHTTPS)
+{
+	if (urlString.length == 0 || urlString.length > IRCv3MetadataMaximumURLLength) {
+		return NO;
+	}
+
+	if (_IRCv3IsPlainToken(urlString) == NO) {
+		return NO;
+	}
+
+	NSURLComponents *components = [NSURLComponents componentsWithString:urlString];
+
+	if (components == nil || components.host.length == 0) {
+		return NO;
+	}
+
+	NSString *scheme = components.scheme.lowercaseString;
+
+	if ([scheme isEqualToString:@"https"]) {
+		return YES;
+	}
+
+	return (requireHTTPS == NO && [scheme isEqualToString:@"http"]);
+}
+
+BOOL IRCv3IsValidAvatarURLString(NSString * _Nullable urlString)
+{
+	return _IRCv3IsValidWebURLString(urlString, YES);
+}
+
+NSString * _Nullable IRCv3NormalizedMetadataColor(NSString * _Nullable colorString)
+{
+	NSString *trimmed = _IRCv3TrimmedNonEmpty(colorString);
+
+	if (trimmed == nil || [trimmed hasPrefix:@"#"] == NO) {
+		return nil;
+	}
+
+	NSString *hex = [trimmed substringFromIndex:1].lowercaseString;
+
+	if (hex.length != 3 && hex.length != 6) {
+		return nil;
+	}
+
+	NSCharacterSet *nonHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
+
+	if ([hex rangeOfCharacterFromSet:nonHex].location != NSNotFound) {
+		return nil;
+	}
+
+	if (hex.length == 3) {
+		unichar c0 = [hex characterAtIndex:0];
+		unichar c1 = [hex characterAtIndex:1];
+		unichar c2 = [hex characterAtIndex:2];
+
+		hex = [NSString stringWithFormat:@"%C%C%C%C%C%C", c0, c0, c1, c1, c2, c2];
+	}
+
+	return [@"#" stringByAppendingString:hex];
+}
+
+NSString * _Nullable IRCv3SanitizedMetadataValue(NSString *key, NSString * _Nullable value)
+{
+	NSCParameterAssert(key != nil);
+
+	NSString *trimmed = _IRCv3TrimmedNonEmpty(value);
+
+	if (trimmed == nil) {
+		return nil;
+	}
+
+	NSString *keyLowercase = key.lowercaseString;
+
+	if ([keyLowercase isEqualToString:IRCv3MetadataKeyAvatar]) {
+		return (IRCv3IsValidAvatarURLString(trimmed) ? trimmed : nil);
+	}
+
+	if ([keyLowercase isEqualToString:IRCv3MetadataKeyHomepage]) {
+		return (_IRCv3IsValidWebURLString(trimmed, NO) ? trimmed : nil);
+	}
+
+	if ([keyLowercase isEqualToString:IRCv3MetadataKeyColor]) {
+		return IRCv3NormalizedMetadataColor(trimmed);
+	}
+
+	if (_IRCv3StringHasForbiddenCharacters(trimmed)) {
+		return nil;
+	}
+
+	NSUInteger maximumLength = IRCv3MetadataMaximumStatusLength;
+
+	if ([keyLowercase isEqualToString:IRCv3MetadataKeyDisplayName]) {
+		maximumLength = IRCv3MetadataMaximumDisplayNameLength;
+	}
+
+	if (trimmed.length > maximumLength) {
+		return nil;
+	}
+
+	return trimmed;
+}
+
+static BOOL _IRCv3IsValidMetadataKey(NSString * _Nullable key)
+{
+	if (key.length == 0 || key.length > 64) {
+		return NO;
+	}
+
+	/* metadata-2 keys: a-z 0-9 _ . / - */
+	NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789_./-"] invertedSet];
+
+	return ([key.lowercaseString rangeOfCharacterFromSet:invalid].location == NSNotFound);
+}
+
+NSDictionary<NSString *, NSString *> *IRCv3SanitizedMetadataProfile(NSDictionary * _Nullable profile)
+{
+	if ([profile isKindOfClass:[NSDictionary class]] == NO || profile.count == 0) {
+		return @{};
+	}
+
+	NSMutableDictionary<NSString *, NSString *> *sanitized = [NSMutableDictionary dictionary];
+
+	for (NSString *key in IRCv3MetadataProfileKeys()) {
+		id rawValue = profile[key];
+
+		if ([rawValue isKindOfClass:[NSString class]] == NO) {
+			continue;
+		}
+
+		NSString *value = IRCv3SanitizedMetadataValue(key, rawValue);
+
+		if (value != nil) {
+			sanitized[key] = value;
+		}
+	}
+
+	return [sanitized copy];
+}
+
+NSArray<NSString *> *IRCv3MetadataSetCommandLines(NSDictionary<NSString *, NSString *> * _Nullable profile,
+												  NSDictionary<NSString *, NSString *> * _Nullable published)
+{
+	NSDictionary<NSString *, NSString *> *desired = IRCv3SanitizedMetadataProfile(profile);
+	NSDictionary<NSString *, NSString *> *current = IRCv3SanitizedMetadataProfile(published);
+
+	NSMutableArray<NSString *> *lines = [NSMutableArray array];
+
+	for (NSString *key in IRCv3MetadataProfileKeys()) {
+		NSString *desiredValue = desired[key];
+		NSString *currentValue = current[key];
+
+		if (desiredValue != nil) {
+			if (currentValue == nil || [currentValue isEqualToString:desiredValue] == NO) {
+				[lines addObject:[NSString stringWithFormat:@"METADATA * SET %@ :%@", key, desiredValue]];
+			}
+		} else if (currentValue != nil) {
+			[lines addObject:[NSString stringWithFormat:@"METADATA * SET %@", key]];
+		}
+	}
+
+	return [lines copy];
+}
+
+NSString * _Nullable IRCv3MetadataSubscribeCommandLine(NSArray<NSString *> * _Nullable keys)
+{
+	NSMutableArray<NSString *> *validKeys = [NSMutableArray array];
+
+	for (NSString *key in keys) {
+		if ([key isKindOfClass:[NSString class]] && _IRCv3IsValidMetadataKey(key)) {
+			[validKeys addObject:key.lowercaseString];
+		}
+	}
+
+	if (validKeys.count == 0) {
+		return nil;
+	}
+
+	return [@"METADATA * SUB " stringByAppendingString:[validKeys componentsJoinedByString:@" "]];
+}
+
+@interface IRCv3MetadataCapability ()
+@property (readwrite) BOOL beforeConnect;
+@property (readwrite) NSUInteger maximumSubscriptions;
+@property (readwrite) NSUInteger maximumKeys;
+@property (readwrite) NSUInteger maximumValueBytes;
+@end
+
+@implementation IRCv3MetadataCapability
+
++ (instancetype)capabilityWithValue:(nullable NSString *)value
+{
+	IRCv3MetadataCapability *capability = [IRCv3MetadataCapability new];
+
+	for (NSString *option in [value componentsSeparatedByString:@","]) {
+		NSString *trimmed = [option stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+		NSRange equals = [trimmed rangeOfString:@"="];
+		NSString *name = (equals.location == NSNotFound) ? trimmed : [trimmed substringToIndex:equals.location];
+		NSString *optionValue = (equals.location == NSNotFound) ? nil : [trimmed substringFromIndex:(equals.location + 1)];
+		NSInteger number = optionValue.integerValue;
+		NSUInteger unsignedNumber = (number > 0 ? (NSUInteger)number : 0);
+
+		if ([name isEqualToString:@"before-connect"]) {
+			capability.beforeConnect = YES;
+		} else if ([name isEqualToString:@"max-subs"]) {
+			capability.maximumSubscriptions = unsignedNumber;
+		} else if ([name isEqualToString:@"max-keys"]) {
+			capability.maximumKeys = unsignedNumber;
+		} else if ([name isEqualToString:@"max-value-bytes"]) {
+			capability.maximumValueBytes = unsignedNumber;
+		}
+	}
+
+	return capability;
+}
+
+@end
+
+@interface IRCv3MetadataEvent ()
+@property (readwrite, copy) NSString *target;
+@property (readwrite, copy) NSString *key;
+@property (readwrite, copy) NSString *visibility;
+@property (readwrite, copy, nullable) NSString *value;
+@end
+
+@implementation IRCv3MetadataEvent
+
++ (nullable instancetype)_eventWithTarget:(nullable NSString *)target
+									  key:(nullable NSString *)key
+							   visibility:(nullable NSString *)visibility
+									value:(nullable NSString *)value
+{
+	if (_IRCv3IsPlainToken(target) == NO || _IRCv3IsValidMetadataKey(key) == NO) {
+		return nil;
+	}
+
+	IRCv3MetadataEvent *event = [IRCv3MetadataEvent new];
+
+	event.target = target;
+	event.key = key.lowercaseString;
+	event.visibility = (_IRCv3IsPlainToken(visibility) ? visibility : @"*");
+	event.value = (value.length > 0 ? value : nil);
+
+	return event;
+}
+
++ (nullable instancetype)eventWithMetadataParameters:(NSArray<NSString *> *)parameters
+{
+	NSParameterAssert(parameters != nil);
+
+	if (parameters.count < 3) {
+		return nil;
+	}
+
+	NSString *value = (parameters.count > 3 ? parameters[3] : nil);
+
+	return [self _eventWithTarget:parameters[0] key:parameters[1] visibility:parameters[2] value:value];
+}
+
++ (nullable instancetype)eventWithKeyValueNumericParameters:(NSArray<NSString *> *)parameters
+{
+	NSParameterAssert(parameters != nil);
+
+	if (parameters.count < 4) {
+		return nil;
+	}
+
+	NSString *value = (parameters.count > 4 ? parameters[4] : nil);
+
+	return [self _eventWithTarget:parameters[1] key:parameters[2] visibility:parameters[3] value:value];
+}
+
++ (nullable instancetype)eventWithKeyNotSetNumericParameters:(NSArray<NSString *> *)parameters
+{
+	NSParameterAssert(parameters != nil);
+
+	if (parameters.count < 3) {
+		return nil;
+	}
+
+	return [self _eventWithTarget:parameters[1] key:parameters[2] visibility:@"*" value:nil];
+}
+
+@end
+
+#pragma mark - IRCv3 Avatars
+
+NSUInteger const IRCv3AvatarMaximumByteCount = (1024 * 1024);
+
+BOOL IRCv3ShouldDisplayAvatar(IRCv3AvatarDisplayPolicy policy, BOOL isPrivateConversation, BOOL isLocalUser)
+{
+	if (isLocalUser) {
+		return YES;
+	}
+
+	switch (policy) {
+		case IRCv3AvatarDisplayPolicyEveryone:
+			return YES;
+		case IRCv3AvatarDisplayPolicyPrivateConversations:
+			return isPrivateConversation;
+		case IRCv3AvatarDisplayPolicyNever:
+			return NO;
+	}
+
+	return NO;
+}
+
+NSString * _Nullable IRCv3SniffedAvatarMIMEType(NSData * _Nullable data)
+{
+	if (data.length < 12) {
+		return nil;
+	}
+
+	const unsigned char *bytes = data.bytes;
+
+	if (bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G' &&
+		bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+	{
+		return @"image/png";
+	}
+
+	if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+		return @"image/jpeg";
+	}
+
+	if (bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8' &&
+		(bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a')
+	{
+		return @"image/gif";
+	}
+
+	if (bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F' &&
+		bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P')
+	{
+		return @"image/webp";
+	}
+
+	return nil;
+}
+
+NSString * _Nullable IRCv3AvatarDataURIForData(NSData * _Nullable data)
+{
+	if (data.length == 0 || data.length > IRCv3AvatarMaximumByteCount) {
+		return nil;
+	}
+
+	NSString *mimeType = IRCv3SniffedAvatarMIMEType(data);
+
+	if (mimeType == nil) {
+		return nil;
+	}
+
+	return [NSString stringWithFormat:@"data:%@;base64,%@", mimeType, [data base64EncodedStringWithOptions:0]];
+}
+
+#define _IRCv3AvatarCacheMaximumEntries		128
+
+@interface IRCv3AvatarCache () <NSURLSessionDataDelegate>
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *dataURIsByURL;
+@property (nonatomic, strong) NSMutableArray<NSString *> *insertionOrder;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<IRCv3AvatarCacheCompletionBlock> *> *pendingCompletions;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableData *> *receivedDataByTask;
+@property (nonatomic, strong) NSMutableSet<NSString *> *failedURLs;
+@end
+
+@implementation IRCv3AvatarCache
+
++ (instancetype)sharedCache
+{
+	static IRCv3AvatarCache *sharedCache = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		sharedCache = [IRCv3AvatarCache new];
+	});
+
+	return sharedCache;
+}
+
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+
+		configuration.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+		configuration.HTTPShouldSetCookies = NO;
+		configuration.URLCredentialStorage = nil;
+		configuration.URLCache = nil;
+		configuration.timeoutIntervalForRequest = 15.0;
+		configuration.timeoutIntervalForResource = 30.0;
+		configuration.HTTPMaximumConnectionsPerHost = 2;
+
+		NSOperationQueue *delegateQueue = [NSOperationQueue new];
+		delegateQueue.maxConcurrentOperationCount = 1;
+
+		self.session = [NSURLSession sessionWithConfiguration:configuration delegate:self delegateQueue:delegateQueue];
+
+		self.dataURIsByURL = [NSMutableDictionary dictionary];
+		self.insertionOrder = [NSMutableArray array];
+		self.pendingCompletions = [NSMutableDictionary dictionary];
+		self.receivedDataByTask = [NSMutableDictionary dictionary];
+		self.failedURLs = [NSMutableSet set];
+	}
+
+	return self;
+}
+
+- (NSUInteger)count
+{
+	@synchronized (self) {
+		return self.dataURIsByURL.count;
+	}
+}
+
+- (NSUInteger)byteCount
+{
+	@synchronized (self) {
+		NSUInteger total = 0;
+
+		for (NSString *dataURI in self.dataURIsByURL.allValues) {
+			total += dataURI.length;
+		}
+
+		return total;
+	}
+}
+
+- (nullable NSString *)cachedDataURIForURLString:(nullable NSString *)urlString
+{
+	if (urlString.length == 0) {
+		return nil;
+	}
+
+	@synchronized (self) {
+		return self.dataURIsByURL[urlString];
+	}
+}
+
+- (void)removeAll
+{
+	@synchronized (self) {
+		[self.dataURIsByURL removeAllObjects];
+		[self.insertionOrder removeAllObjects];
+		[self.failedURLs removeAllObjects];
+	}
+}
+
+- (void)_finishURLString:(NSString *)urlString withDataURI:(nullable NSString *)dataURI
+{
+	NSArray<IRCv3AvatarCacheCompletionBlock> *completions = nil;
+
+	@synchronized (self) {
+		if (dataURI != nil) {
+			if (self.dataURIsByURL[urlString] == nil) {
+				[self.insertionOrder addObject:urlString];
+			}
+
+			self.dataURIsByURL[urlString] = dataURI;
+
+			while (self.insertionOrder.count > _IRCv3AvatarCacheMaximumEntries) {
+				NSString *oldest = self.insertionOrder.firstObject;
+
+				[self.insertionOrder removeObjectAtIndex:0];
+				[self.dataURIsByURL removeObjectForKey:oldest];
+			}
+		} else {
+			[self.failedURLs addObject:urlString];
+		}
+
+		completions = [self.pendingCompletions[urlString] copy];
+
+		[self.pendingCompletions removeObjectForKey:urlString];
+	}
+
+	dispatch_async(dispatch_get_main_queue(), ^{
+		for (IRCv3AvatarCacheCompletionBlock completion in completions) {
+			completion(dataURI);
+		}
+	});
+}
+
+- (void)fetchDataURIForURLString:(NSString *)urlString completion:(IRCv3AvatarCacheCompletionBlock)completion
+{
+	NSParameterAssert(urlString != nil);
+	NSParameterAssert(completion != nil);
+
+	if (IRCv3IsValidAvatarURLString(urlString) == NO) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			completion(nil);
+		});
+
+		return;
+	}
+
+	NSString *cached = nil;
+	BOOL previouslyFailed = NO;
+	BOOL alreadyPending = NO;
+
+	@synchronized (self) {
+		cached = self.dataURIsByURL[urlString];
+		previouslyFailed = [self.failedURLs containsObject:urlString];
+
+		if (cached == nil && previouslyFailed == NO) {
+			NSMutableArray *completions = self.pendingCompletions[urlString];
+
+			alreadyPending = (completions != nil);
+
+			if (completions == nil) {
+				completions = [NSMutableArray array];
+
+				self.pendingCompletions[urlString] = completions;
+			}
+
+			[completions addObject:[completion copy]];
+		}
+	}
+
+	if (cached != nil || previouslyFailed) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			completion(cached);
+		});
+
+		return;
+	}
+
+	if (alreadyPending) {
+		return;
+	}
+
+	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]];
+
+	request.HTTPShouldHandleCookies = NO;
+	[request setValue:@"image/png, image/jpeg, image/gif, image/webp" forHTTPHeaderField:@"Accept"];
+
+	NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request];
+
+	task.taskDescription = urlString;
+
+	[task resume];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler
+{
+#pragma unused(session, task, response)
+	if ([request.URL.scheme.lowercaseString isEqualToString:@"https"]) {
+		completionHandler(request);
+	} else {
+		completionHandler(nil);
+	}
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler
+{
+#pragma unused(session)
+	NSInteger statusCode = 200;
+
+	if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+		statusCode = ((NSHTTPURLResponse *)response).statusCode;
+	}
+
+	if (statusCode < 200 || statusCode >= 300 ||
+		(response.expectedContentLength > 0 && (unsigned long long)response.expectedContentLength > IRCv3AvatarMaximumByteCount))
+	{
+		completionHandler(NSURLSessionResponseCancel);
+
+		return;
+	}
+
+	@synchronized (self) {
+		self.receivedDataByTask[@(dataTask.taskIdentifier)] = [NSMutableData data];
+	}
+
+	completionHandler(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data
+{
+#pragma unused(session)
+	BOOL exceeded = NO;
+
+	@synchronized (self) {
+		NSMutableData *buffer = self.receivedDataByTask[@(dataTask.taskIdentifier)];
+
+		if (buffer == nil) {
+			return;
+		}
+
+		if (buffer.length + data.length > IRCv3AvatarMaximumByteCount) {
+			exceeded = YES;
+
+			[self.receivedDataByTask removeObjectForKey:@(dataTask.taskIdentifier)];
+		} else {
+			[buffer appendData:data];
+		}
+	}
+
+	if (exceeded) {
+		[dataTask cancel];
+	}
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(nullable NSError *)error
+{
+#pragma unused(session)
+	NSString *urlString = task.taskDescription;
+
+	if (urlString.length == 0) {
+		return;
+	}
+
+	NSData *payload = nil;
+
+	@synchronized (self) {
+		payload = [self.receivedDataByTask[@(task.taskIdentifier)] copy];
+
+		[self.receivedDataByTask removeObjectForKey:@(task.taskIdentifier)];
+	}
+
+	NSString *dataURI = (error == nil ? IRCv3AvatarDataURIForData(payload) : nil);
+
+	[self _finishURLString:urlString withDataURI:dataURI];
+}
+
+@end
+
+#pragma mark - IRCv3 Message Redaction (draft/message-redaction)
+
+@interface IRCv3RedactEvent ()
+@property (readwrite, copy) NSString *target;
+@property (readwrite, copy) NSString *messageIdentifier;
+@property (readwrite, copy, nullable) NSString *reason;
+@end
+
+@implementation IRCv3RedactEvent
+
++ (nullable instancetype)eventWithParameters:(NSArray<NSString *> *)parameters
+{
+	NSParameterAssert(parameters != nil);
+
+	if (parameters.count < 2) {
+		return nil;
+	}
+
+	NSString *target = parameters[0];
+	NSString *messageIdentifier = parameters[1];
+
+	if (_IRCv3IsPlainToken(target) == NO || _IRCv3IsPlainToken(messageIdentifier) == NO) {
+		return nil;
+	}
+
+	IRCv3RedactEvent *event = [IRCv3RedactEvent new];
+
+	event.target = target;
+	event.messageIdentifier = messageIdentifier;
+
+	if (parameters.count > 2) {
+		event.reason = _IRCv3TrimmedNonEmpty(_IRCv3TrailingText(parameters[2]));
+	}
+
+	return event;
+}
+
+@end
+
+NSString * _Nullable IRCv3RedactCommandLine(NSString *target, NSString *messageIdentifier, NSString * _Nullable reason)
+{
+	NSCParameterAssert(target != nil);
+	NSCParameterAssert(messageIdentifier != nil);
+
+	if (_IRCv3IsPlainToken(target) == NO || _IRCv3IsPlainToken(messageIdentifier) == NO) {
+		return nil;
+	}
+
+	NSString *trimmedReason = _IRCv3TrimmedNonEmpty(reason);
+
+	if (trimmedReason != nil && _IRCv3StringHasForbiddenCharacters(trimmedReason)) {
+		return nil;
+	}
+
+	if (trimmedReason == nil) {
+		return [NSString stringWithFormat:@"REDACT %@ %@", target, messageIdentifier];
+	}
+
+	return [NSString stringWithFormat:@"REDACT %@ %@ :%@", target, messageIdentifier, trimmedReason];
+}
+
+NSString *IRCv3RedactionPlaceholderText(NSString * _Nullable redactedBy, NSString * _Nullable originalSender, NSString * _Nullable reason)
+{
+	NSString *redactor = _IRCv3TrimmedNonEmpty(redactedBy);
+	NSString *author = _IRCv3TrimmedNonEmpty(originalSender);
+	NSString *trimmedReason = _IRCv3TrimmedNonEmpty(reason);
+
+	NSString *text = nil;
+
+	if (redactor == nil) {
+		text = @"Message deleted";
+	} else if (author == nil || [author caseInsensitiveCompare:redactor] == NSOrderedSame) {
+		text = [NSString stringWithFormat:@"Message deleted by %@", redactor];
+	} else {
+		text = [NSString stringWithFormat:@"Message removed by %@", redactor];
+	}
+
+	if (trimmedReason != nil) {
+		text = [text stringByAppendingFormat:@". Reason: %@", trimmedReason];
+	}
+
+	return text;
+}
+
+NSUInteger const IRCv3RedactionTrackerDefaultCapacityPerTarget = 500;
+
+@interface IRCv3RedactionTracker ()
+@property (nonatomic, assign) NSUInteger capacity;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *> *placeholdersByTarget;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *orderByTarget;
+@end
+
+@implementation IRCv3RedactionTracker
+
+- (instancetype)init
+{
+	return [self initWithCapacityPerTarget:IRCv3RedactionTrackerDefaultCapacityPerTarget];
+}
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacity
+{
+	if ((self = [super init])) {
+		self.capacity = MAX(capacity, (NSUInteger)1);
+		self.placeholdersByTarget = [NSMutableDictionary dictionary];
+		self.orderByTarget = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+- (BOOL)recordRedactionOfMessageIdentifier:(NSString *)messageIdentifier
+								  inTarget:(NSString *)targetName
+								redactedBy:(nullable NSString *)redactedBy
+									reason:(nullable NSString *)reason
+{
+	NSParameterAssert(messageIdentifier != nil);
+	NSParameterAssert(targetName != nil);
+
+	if (messageIdentifier.length == 0 || targetName.length == 0) {
+		return NO;
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+
+	NSMutableDictionary<NSString *, NSString *> *entry = [NSMutableDictionary dictionary];
+
+	entry[@"msgid"] = messageIdentifier;
+
+	if (redactedBy.length > 0) {
+		entry[@"by"] = redactedBy;
+	}
+
+	if (reason.length > 0) {
+		entry[@"reason"] = reason;
+	}
+
+	@synchronized (self) {
+		NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *placeholders = self.placeholdersByTarget[targetKey];
+		NSMutableArray<NSString *> *order = self.orderByTarget[targetKey];
+
+		if (placeholders == nil) {
+			placeholders = [NSMutableDictionary dictionary];
+			order = [NSMutableArray array];
+
+			self.placeholdersByTarget[targetKey] = placeholders;
+			self.orderByTarget[targetKey] = order;
+		}
+
+		if (placeholders[messageIdentifier] != nil) {
+			return NO;
+		}
+
+		placeholders[messageIdentifier] = [entry copy];
+
+		[order addObject:messageIdentifier];
+
+		while (order.count > self.capacity) {
+			[placeholders removeObjectForKey:order.firstObject];
+			[order removeObjectAtIndex:0];
+		}
+	}
+
+	return YES;
+}
+
+- (BOOL)hasRedactionForMessageIdentifier:(NSString *)messageIdentifier inTarget:(NSString *)targetName
+{
+	NSParameterAssert(messageIdentifier != nil);
+	NSParameterAssert(targetName != nil);
+
+	@synchronized (self) {
+		return (self.placeholdersByTarget[targetName.lowercaseString][messageIdentifier] != nil);
+	}
+}
+
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)redactionsInTarget:(NSString *)targetName
+{
+	NSParameterAssert(targetName != nil);
+
+	NSString *targetKey = targetName.lowercaseString;
+
+	@synchronized (self) {
+		NSDictionary *placeholders = self.placeholdersByTarget[targetKey];
+		NSArray<NSString *> *order = self.orderByTarget[targetKey];
+
+		NSMutableArray *redactions = [NSMutableArray arrayWithCapacity:order.count];
+
+		for (NSString *messageIdentifier in order) {
+			NSDictionary *entry = placeholders[messageIdentifier];
+
+			if (entry != nil) {
+				[redactions addObject:entry];
+			}
+		}
+
+		return [redactions copy];
+	}
+}
+
+- (void)renameTarget:(NSString *)oldTargetName to:(NSString *)newTargetName
+{
+	NSParameterAssert(oldTargetName != nil);
+	NSParameterAssert(newTargetName != nil);
+
+	NSString *oldKey = oldTargetName.lowercaseString;
+	NSString *newKey = newTargetName.lowercaseString;
+
+	if ([oldKey isEqualToString:newKey]) {
+		return;
+	}
+
+	@synchronized (self) {
+		NSMutableDictionary *placeholders = self.placeholdersByTarget[oldKey];
+		NSMutableArray *order = self.orderByTarget[oldKey];
+
+		[self.placeholdersByTarget removeObjectForKey:oldKey];
+		[self.orderByTarget removeObjectForKey:oldKey];
+
+		if (placeholders != nil) {
+			self.placeholdersByTarget[newKey] = placeholders;
+			self.orderByTarget[newKey] = order;
+		}
+	}
+}
+
+- (void)clearTarget:(NSString *)targetName
+{
+	NSParameterAssert(targetName != nil);
+
+	@synchronized (self) {
+		[self.placeholdersByTarget removeObjectForKey:targetName.lowercaseString];
+		[self.orderByTarget removeObjectForKey:targetName.lowercaseString];
+	}
+}
+
+- (void)resetAll
+{
+	@synchronized (self) {
+		[self.placeholdersByTarget removeAllObjects];
+		[self.orderByTarget removeAllObjects];
+	}
+}
+
+@end
+
+#pragma mark - IRCv3 Channel Rename (draft/channel-rename)
+
+@interface IRCv3RenameEvent ()
+@property (readwrite, copy) NSString *oldChannelName;
+@property (readwrite, copy) NSString *channelName;
+@property (readwrite, copy, nullable) NSString *reason;
+@end
+
+@implementation IRCv3RenameEvent
+
++ (nullable instancetype)eventWithParameters:(NSArray<NSString *> *)parameters
+{
+	NSParameterAssert(parameters != nil);
+
+	if (parameters.count < 2) {
+		return nil;
+	}
+
+	NSString *oldName = parameters[0];
+	NSString *newName = parameters[1];
+
+	if (_IRCv3IsPlainToken(oldName) == NO || _IRCv3IsPlainToken(newName) == NO) {
+		return nil;
+	}
+
+	IRCv3RenameEvent *event = [IRCv3RenameEvent new];
+
+	event.oldChannelName = oldName;
+	event.channelName = newName;
+
+	if (parameters.count > 2) {
+		event.reason = _IRCv3TrimmedNonEmpty(_IRCv3TrailingText(parameters[2]));
+	}
+
+	return event;
+}
+
+@end
+
+#pragma mark - IRCv3 Account Registration (draft/account-registration)
+
+@interface IRCv3AccountRegistrationCapability ()
+@property (readwrite) BOOL beforeConnect;
+@property (readwrite) BOOL emailRequired;
+@property (readwrite) BOOL customAccountName;
+@end
+
+@implementation IRCv3AccountRegistrationCapability
+
++ (instancetype)capabilityWithValue:(nullable NSString *)value
+{
+	IRCv3AccountRegistrationCapability *capability = [IRCv3AccountRegistrationCapability new];
+
+	for (NSString *option in [value componentsSeparatedByString:@","]) {
+		NSString *name = [option stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].lowercaseString;
+
+		if ([name isEqualToString:@"before-connect"]) {
+			capability.beforeConnect = YES;
+		} else if ([name isEqualToString:@"email-required"]) {
+			capability.emailRequired = YES;
+		} else if ([name isEqualToString:@"custom-account-name"]) {
+			capability.customAccountName = YES;
+		}
+	}
+
+	return capability;
+}
+
+@end
+
+@interface IRCv3AccountRegistrationReply ()
+@property (readwrite) IRCv3AccountRegistrationReplyKind kind;
+@property (readwrite, copy) NSString *accountName;
+@property (readwrite, copy, nullable) NSString *message;
+@end
+
+@implementation IRCv3AccountRegistrationReply
+
++ (nullable instancetype)replyWithCommand:(NSString *)command parameters:(NSArray<NSString *> *)parameters
+{
+	NSParameterAssert(command != nil);
+	NSParameterAssert(parameters != nil);
+
+	if (parameters.count < 2) {
+		return nil;
+	}
+
+	NSString *status = parameters[0].uppercaseString;
+	NSString *commandUppercase = command.uppercaseString;
+
+	IRCv3AccountRegistrationReplyKind kind = IRCv3AccountRegistrationReplyKindUnknown;
+
+	if ([commandUppercase isEqualToString:@"REGISTER"]) {
+		if ([status isEqualToString:@"SUCCESS"]) {
+			kind = IRCv3AccountRegistrationReplyKindRegistered;
+		} else if ([status isEqualToString:@"VERIFICATION_REQUIRED"]) {
+			kind = IRCv3AccountRegistrationReplyKindVerificationRequired;
+		}
+	} else if ([commandUppercase isEqualToString:@"VERIFY"]) {
+		if ([status isEqualToString:@"SUCCESS"]) {
+			kind = IRCv3AccountRegistrationReplyKindVerified;
+		}
+	}
+
+	if (kind == IRCv3AccountRegistrationReplyKindUnknown || _IRCv3IsPlainToken(parameters[1]) == NO) {
+		return nil;
+	}
+
+	IRCv3AccountRegistrationReply *reply = [IRCv3AccountRegistrationReply new];
+
+	reply.kind = kind;
+	reply.accountName = parameters[1];
+
+	if (parameters.count > 2) {
+		reply.message = _IRCv3TrimmedNonEmpty(_IRCv3TrailingText(parameters[2]));
+	}
+
+	return reply;
+}
+
+@end
+
+NSString * _Nullable IRCv3RegisterCommandLine(NSString *accountName, NSString * _Nullable email, NSString *password)
+{
+	NSCParameterAssert(accountName != nil);
+	NSCParameterAssert(password != nil);
+
+	if (_IRCv3IsPlainToken(accountName) == NO) {
+		return nil;
+	}
+
+	NSString *emailToken = _IRCv3TrimmedNonEmpty(email);
+
+	if (emailToken == nil) {
+		emailToken = @"*";
+	} else if (_IRCv3IsPlainToken(emailToken) == NO || [emailToken containsString:@"@"] == NO) {
+		return nil;
+	}
+
+	if (password.length == 0 || _IRCv3StringHasForbiddenCharacters(password)) {
+		return nil;
+	}
+
+	return [NSString stringWithFormat:@"REGISTER %@ %@ :%@", accountName, emailToken, password];
+}
+
+NSString * _Nullable IRCv3VerifyCommandLine(NSString *accountName, NSString *code)
+{
+	NSCParameterAssert(accountName != nil);
+	NSCParameterAssert(code != nil);
+
+	NSString *trimmedCode = _IRCv3TrimmedNonEmpty(code);
+
+	if (_IRCv3IsPlainToken(accountName) == NO || _IRCv3IsPlainToken(trimmedCode) == NO) {
+		return nil;
+	}
+
+	return [NSString stringWithFormat:@"VERIFY %@ %@", accountName, trimmedCode];
+}
+
+#pragma mark - IRCv3 Channel Context (+draft/channel-context)
+
+NSString * const IRCv3ChannelContextTagName = @"+draft/channel-context";
+
+NSString * _Nullable IRCv3ChannelContextFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags, NSArray<NSString *> * _Nullable channelPrefixes)
+{
+	id rawValue = tags[IRCv3ChannelContextTagName];
+
+	if ([rawValue isKindOfClass:[NSString class]] == NO) {
+		return nil;
+	}
+
+	NSString *channelName = rawValue;
+
+	if (_IRCv3IsPlainToken(channelName) == NO || channelName.length < 2) {
+		return nil;
+	}
+
+	NSArray<NSString *> *prefixes = (channelPrefixes.count > 0 ? channelPrefixes : @[@"#", @"&"]);
+
+	for (NSString *prefix in prefixes) {
+		if (prefix.length > 0 && [channelName hasPrefix:prefix]) {
+			return channelName;
+		}
+	}
+
+	return nil;
+}
+
+#pragma mark - IRCv3 Pre-Away (draft/pre-away)
+
+NSString * _Nullable IRCv3AwayMessageToRestoreOnReconnect(BOOL stayAwayEnabled, BOOL wasAway, NSString * _Nullable lastAwayMessage)
+{
+	if (stayAwayEnabled == NO || wasAway == NO) {
+		return nil;
+	}
+
+	NSString *message = _IRCv3TrimmedNonEmpty(lastAwayMessage);
+
+	if (message == nil || _IRCv3StringHasForbiddenCharacters(message)) {
+		return nil;
+	}
+
+	return message;
+}
+
 NS_ASSUME_NONNULL_END
