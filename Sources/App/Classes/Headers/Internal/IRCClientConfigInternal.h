@@ -59,6 +59,8 @@ NS_ASSUME_NONNULL_BEGIN
 	BOOL _setInvisibleModeOnConnect;
 	BOOL _sidebarItemExpanded;
 	BOOL _validateServerCertificateChain;
+	BOOL _publishProfileMetadata;
+	BOOL _stayAwayOnReconnect;
 	BOOL _zncIgnoreConfiguredAutojoin;
 	BOOL _zncIgnorePlaybackNotifications;
 	BOOL _zncIgnoreUserNotifications;
@@ -70,6 +72,7 @@ NS_ASSUME_NONNULL_BEGIN
 	NSArray<IRCHighlightMatchCondition *> *_highlightList;
 	NSArray<NSString *> *_alternateNicknames;
 	NSArray<NSString *> *_disabledCapabilities;
+	NSDictionary<NSString *, NSString *> *_profileMetadata;
 	NSArray<NSString *> *_loginCommands;
 	NSArray<IRCServer *> *_serverList;
 	NSData *_identityClientSideCertificate;

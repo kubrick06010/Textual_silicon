@@ -62,6 +62,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) BOOL setInvisibleModeOnConnect;
 @property (readonly) BOOL sidebarItemExpanded;
 @property (readonly) BOOL validateServerCertificateChain;
+@property (readonly) BOOL publishProfileMetadata; // IRCv3 draft/metadata-2: publish profileMetadata on connect
+@property (readonly) BOOL stayAwayOnReconnect; // Restore away status after reconnecting (IRCv3 draft/pre-away when available)
 @property (readonly) BOOL zncIgnoreConfiguredAutojoin;
 @property (readonly) BOOL zncIgnorePlaybackNotifications;
 @property (readonly) BOOL zncIgnoreUserNotifications;
@@ -80,6 +82,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly, copy) NSArray<NSString *> *alternateNicknames;
 @property (readonly, copy) NSArray<NSString *> *disabledCapabilities;
 @property (readonly, copy) NSArray<NSString *> *loginCommands;
+@property (readonly, copy) NSDictionary<NSString *, NSString *> *profileMetadata; // IRCv3 draft/metadata-2 keys (avatar, display-name, color, status, homepage)
 @property (readonly, copy) NSArray<IRCServer *> *serverList;
 @property (readonly, copy) NSString *connectionName;
 @property (readonly, copy) NSString *nickname;
@@ -124,6 +127,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign, readwrite) BOOL setInvisibleModeOnConnect;
 @property (nonatomic, assign, readwrite) BOOL sidebarItemExpanded;
 @property (nonatomic, assign, readwrite) BOOL validateServerCertificateChain;
+@property (nonatomic, assign, readwrite) BOOL publishProfileMetadata;
+@property (nonatomic, assign, readwrite) BOOL stayAwayOnReconnect;
 @property (nonatomic, assign, readwrite) BOOL zncIgnoreConfiguredAutojoin;
 @property (nonatomic, assign, readwrite) BOOL zncIgnorePlaybackNotifications;
 @property (nonatomic, assign, readwrite) BOOL zncIgnoreUserNotifications;
@@ -142,6 +147,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *alternateNicknames;
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *disabledCapabilities;
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *loginCommands;
+@property (nonatomic, copy, readwrite) NSDictionary<NSString *, NSString *> *profileMetadata;
 @property (nonatomic, copy, readwrite) NSArray<IRCServer *> *serverList;
 @property (nonatomic, copy, readwrite) NSString *connectionName;
 @property (nonatomic, copy, readwrite) NSString *nickname;

@@ -75,6 +75,8 @@ NS_ASSUME_NONNULL_BEGIN
 	if ((self = [super init])) {
 		self->_nickname = [nickname copy];
 
+		self->_metadata = @{};
+
 		self.client = client;
 
 		[self createNewPersistentStoreObject];
@@ -235,6 +237,8 @@ NS_ASSUME_NONNULL_BEGIN
 			((self.accountName == nil && objectCast.accountName == nil) ||
 			 [self.accountName isEqualToString:objectCast.accountName]) &&
 
+			[self.metadata isEqualToDictionary:objectCast.metadata] &&
+
 			self.isAway == objectCast.isAway &&
 			self.isIRCop == objectCast.isIRCop &&
 			self.isBot == objectCast.isBot);
@@ -258,6 +262,8 @@ NS_ASSUME_NONNULL_BEGIN
 	object->_isAway = self->_isAway;
 	object->_isIRCop = self->_isIRCop;
 	object->_isBot = self->_isBot;
+
+	object->_metadata = self->_metadata;
 
 	return [object initOnCopy];
 }
@@ -412,6 +418,7 @@ NS_ASSUME_NONNULL_BEGIN
 @dynamic isAway;
 @dynamic isIRCop;
 @dynamic isBot;
+@dynamic metadata;
 
 - (instancetype)initWithClient:(IRCClient *)client
 {
@@ -483,6 +490,15 @@ NS_ASSUME_NONNULL_BEGIN
 {
 	if (self->_isBot != isBot) {
 		self->_isBot = isBot;
+	}
+}
+
+- (void)setMetadata:(NSDictionary<NSString *, NSString *> *)metadata
+{
+	NSParameterAssert(metadata != nil);
+
+	if (self->_metadata != metadata) {
+		self->_metadata = [metadata copy];
 	}
 }
 

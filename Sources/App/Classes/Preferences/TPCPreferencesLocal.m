@@ -233,6 +233,42 @@ NSUInteger const TPCPreferencesDictionaryVersion = 602;
 	return [RZUserDefaults() boolForKey:@"DisplayTypingIndicators"];
 }
 
++ (NSUInteger)ircv3AvatarDisplayPolicy
+{
+	NSInteger policy = [RZUserDefaults() integerForKey:@"Silicon IRCv3 -> Avatar Display Policy"];
+
+	if (policy < 0 || policy > 2) {
+		return 1;
+	}
+
+	return (NSUInteger)policy;
+}
+
++ (void)setIRCv3AvatarDisplayPolicy:(NSUInteger)ircv3AvatarDisplayPolicy
+{
+	[RZUserDefaults() setInteger:MIN(ircv3AvatarDisplayPolicy, (NSUInteger)2) forKey:@"Silicon IRCv3 -> Avatar Display Policy"];
+}
+
++ (BOOL)ircv3UseDisplayNames
+{
+	return [RZUserDefaults() boolForKey:@"Silicon IRCv3 -> Use Display Names"];
+}
+
++ (void)setIRCv3UseDisplayNames:(BOOL)ircv3UseDisplayNames
+{
+	[RZUserDefaults() setBool:ircv3UseDisplayNames forKey:@"Silicon IRCv3 -> Use Display Names"];
+}
+
++ (BOOL)ircv3UseChosenNicknameColors
+{
+	return [RZUserDefaults() boolForKey:@"Silicon IRCv3 -> Use Chosen Nickname Colors"];
+}
+
++ (void)setIRCv3UseChosenNicknameColors:(BOOL)ircv3UseChosenNicknameColors
+{
+	[RZUserDefaults() setBool:ircv3UseChosenNicknameColors forKey:@"Silicon IRCv3 -> Use Chosen Nickname Colors"];
+}
+
 + (BOOL)displayServerMOTD
 {
 	return [RZUserDefaults() boolForKey:@"DisplayServerMessageOfTheDayOnConnect"];
