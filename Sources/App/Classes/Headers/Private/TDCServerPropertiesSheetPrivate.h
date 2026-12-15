@@ -60,6 +60,7 @@ typedef NS_ENUM(NSUInteger, TDCServerPropertiesSheetSelection) {
 	TDCServerPropertiesSheetSelectionNetworkSocket = 14,
 	TDCServerPropertiesSheetSelectionProxyServer = 15,
 	TDCServerPropertiesSheetSelectionRedundancy = 16,
+	TDCServerPropertiesSheetSelectionProfile = 17,
 
 	TDCServerPropertiesSheetSelectionNewIgnoreEntry = 200
 };
