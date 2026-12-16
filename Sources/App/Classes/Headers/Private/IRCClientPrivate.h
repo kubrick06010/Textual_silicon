@@ -198,6 +198,11 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier;
 /* IRCv3 draft/metadata-2 presentation: pushes display names, colors and
  avatars (subject to TPCPreferences privacy settings) into a channel view. */
 - (void)syncIRCv3ProfilesForChannel:(IRCChannel *)channel;
+
+/* Sanitized draft/metadata-2 profile for a nickname. For the local user this is
+ the saved Profile (empty when publishing is off). */
+- (NSDictionary<NSString *, NSString *> *)ircv3ProfileMetadataForNickname:(NSString *)nickname;
+- (BOOL)ircv3NicknameIsLocalUser:(NSString *)nickname;
 - (void)syncIRCv3RedactionsForChannel:(IRCChannel *)channel;
 
 /* IRCv3 draft/account-registration */

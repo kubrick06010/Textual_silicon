@@ -44,6 +44,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly, weak) NSTextField *realNameField;
 @property (readonly, weak) NSTextField *privilegesField;
 @property (readonly, weak) NSTextField *awayStatusField;
+
+/* IRCv3 profile rows (draft/metadata-2, account-tag). Rows with no value are hidden. */
+- (void)setIRCv3Avatar:(nullable NSImage *)avatar
+		   displayName:(nullable NSString *)displayName
+				status:(nullable NSString *)status
+			  homepage:(nullable NSString *)homepage
+		   accountName:(nullable NSString *)accountName;
+- (void)setIRCv3Avatar:(nullable NSImage *)avatar forNickname:(NSString *)nickname;
 @end
 
 NS_ASSUME_NONNULL_END

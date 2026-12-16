@@ -16765,6 +16765,22 @@ present_error:
 	return [self findUser:nickname].metadata;
 }
 
+- (NSDictionary<NSString *, NSString *> *)ircv3ProfileMetadataForNickname:(NSString *)nickname
+{
+	NSParameterAssert(nickname != nil);
+
+	BOOL isLocalUser = [self _ircv3NicknameIsLocalUser:nickname];
+
+	return ([self _ircv3MetadataForNickname:nickname isLocalUser:isLocalUser] ?: @{});
+}
+
+- (BOOL)ircv3NicknameIsLocalUser:(NSString *)nickname
+{
+	NSParameterAssert(nickname != nil);
+
+	return [self _ircv3NicknameIsLocalUser:nickname];
+}
+
 - (void)_ircv3LocalProfileDidChange
 {
 	NSString *localNickname = [self _ircv3LocalNickname];
