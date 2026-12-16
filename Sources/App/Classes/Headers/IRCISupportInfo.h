@@ -66,6 +66,7 @@ typedef NS_ENUM(NSUInteger, IRCISupportInfoListType)
 @property (readonly) NSUInteger maximumModeCount;
 @property (readonly) NSUInteger maximumMonitorTargets; // 0 = no limit
 @property (readonly) NSUInteger maximumChatHistoryLimit; // 0 = unspecified/no server cap (IRCv3 CHATHISTORY=<n>)
+@property (readonly) BOOL utf8Only; // YES when the server advertises UTF8ONLY (IRCv3): only UTF-8 may be sent
 @property (readonly) IRCNicknameCaseMapping nicknameCaseMapping;
 @property (readonly, copy) NSArray<NSString *> *channelNamePrefixes;
 @property (readonly, copy) NSArray<NSString *> *statusMessageModeSymbols;

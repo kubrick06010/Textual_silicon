@@ -188,6 +188,26 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier;
 
 /* Offline unsent message resend helper */
 - (void)resendUnsentMessageWithToken:(NSString *)token inChannel:(IRCChannel *)channel;
+
+/* IRCv3 draft/message-redaction */
+- (BOOL)supportsIRCv3MessageRedactionForChannel:(nullable IRCChannel *)channel;
+- (BOOL)redactMessageIdentifier:(NSString *)messageIdentifier
+					  inChannel:(IRCChannel *)channel
+						 reason:(nullable NSString *)reason;
+
+/* IRCv3 draft/metadata-2 presentation: pushes display names, colors and
+ avatars (subject to TPCPreferences privacy settings) into a channel view. */
+- (void)syncIRCv3ProfilesForChannel:(IRCChannel *)channel;
+
+/* Sanitized draft/metadata-2 profile for a nickname. For the local user this is
+ the saved Profile (empty when publishing is off). */
+- (NSDictionary<NSString *, NSString *> *)ircv3ProfileMetadataForNickname:(NSString *)nickname;
+- (BOOL)ircv3NicknameIsLocalUser:(NSString *)nickname;
+- (void)syncIRCv3RedactionsForChannel:(IRCChannel *)channel;
+
+/* IRCv3 draft/account-registration */
+@property (readonly) BOOL supportsIRCv3AccountRegistration;
+- (void)presentIRCv3AccountRegistrationPrompt;
 @end
 
 NS_ASSUME_NONNULL_END

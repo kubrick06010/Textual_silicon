@@ -60,6 +60,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign, readwrite) NSUInteger maximumModeCount;
 @property (nonatomic, assign, readwrite) NSUInteger maximumMonitorTargets;
 @property (nonatomic, assign, readwrite) NSUInteger maximumChatHistoryLimit;
+@property (nonatomic, assign, readwrite) BOOL utf8Only;
 @property (nonatomic, assign, readwrite) IRCNicknameCaseMapping nicknameCaseMapping;
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *channelNamePrefixes;
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *statusMessageModeSymbols;
@@ -116,6 +117,7 @@ NS_ASSUME_NONNULL_BEGIN
 	self.maximumNicknameLength = IRCProtocolDefaultNicknameMaximumLength;
 	self.maximumMonitorTargets = 0;
 	self.maximumChatHistoryLimit = 0;
+	self.utf8Only = NO;
 	self.nicknameCaseMapping = IRCNicknameCaseMappingRFC1459;
 
 	self.userModeSymbols = @{
@@ -266,6 +268,10 @@ NS_ASSUME_NONNULL_BEGIN
 			[client disableCapability:ClientIRCv3SupportedCapabilityBotMode];
 		} else if ([segmentKey isEqualToStringIgnoringCase:@"-CHATHISTORY"]) {
 			self.maximumChatHistoryLimit = 0;
+		} else if ([segmentKey isEqualToStringIgnoringCase:@"UTF8ONLY"]) {
+			self.utf8Only = YES;
+		} else if ([segmentKey isEqualToStringIgnoringCase:@"-UTF8ONLY"]) {
+			self.utf8Only = NO;
 		} else if ([segmentKey isEqualToStringIgnoringCase:@"EXCEPTS"]) {
 			if (segmentValue.isModeSymbol) {
 				self.banExceptionModeSymbol = segmentValue;

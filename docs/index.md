@@ -32,7 +32,7 @@ The documentation is versioned with the source repository. If a behavior is stil
 
 - The supported target is Apple Silicon (`arm64`).
 - The project currently targets macOS 12.0 or later.
-- Modern IRCv3 support is built in and negotiated automatically (`CAP LS 302`, `message-tags`, `msgid`, `batch`, `labeled-response`, `standard-replies`, `SASL SCRAM-SHA-256`, `sts`, user metadata capabilities, `draft/chathistory`, `draft/read-marker`, `draft/multiline`, `+reply`, and `+draft/react` — see the [User guide]({{ '/user-guide/' | relative_url }}) for details).
+- Modern IRCv3 support is built in and negotiated automatically (`CAP LS 302`, `message-tags`, `msgid`, `batch`, `labeled-response`, `standard-replies`, `SASL SCRAM-SHA-256`, `sts`, user metadata capabilities, `draft/chathistory`, `draft/read-marker`, `draft/multiline`, `+reply`, `+draft/react`, `draft/metadata-2` profiles and avatars, `draft/message-redaction`, `draft/channel-rename`, `draft/account-registration`, `draft/pre-away`, `+draft/channel-context`, and `UTF8ONLY` — see the [User guide]({{ '/user-guide/' | relative_url }}) for details).
 - Automated release artifacts are currently ad hoc signed and not notarized. They are published as GitHub prereleases until the project has its own Developer ID distribution identity and production entitlements.
 - Compatibility with existing Textual preferences, connections, styles, plugins, and logs is a project goal, but migration should be backed up and tested before relying on it.
 

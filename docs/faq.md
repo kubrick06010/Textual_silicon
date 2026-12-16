@@ -20,7 +20,7 @@ The current target is arm64 on macOS 12.0 or later. Intel compatibility is outsi
 
 ## Does Textual Silicon support modern IRCv3 features?
 
-Yes. Textual Silicon negotiates modern IRCv3 capabilities automatically when advertised by your server or bouncer, including `CAP LS 302`, `message-tags`, `msgid` deduplication, `labeled-response`, `standard-replies`, `SASL SCRAM-SHA-256`, `sts`, `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot`, `extended-monitor`, `draft/chathistory`, `draft/read-marker`, `draft/multiline`, `+reply`, and `+draft/react`. See the [User guide]({{ '/user-guide/' | relative_url }}) for the full overview.
+Yes. Textual Silicon negotiates modern IRCv3 capabilities automatically when advertised by your server or bouncer, including `CAP LS 302`, `message-tags`, `msgid` deduplication, `labeled-response`, `standard-replies`, `SASL SCRAM-SHA-256`, `sts`, `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot`, `extended-monitor`, `draft/chathistory`, `draft/read-marker`, `draft/multiline`, `+reply`, `+draft/react`, `draft/metadata-2` (profiles and avatars), `draft/message-redaction`, `draft/channel-rename`, `draft/account-registration`, `draft/pre-away`, `+draft/channel-context`, and `UTF8ONLY`. See the [User guide]({{ '/user-guide/' | relative_url }}) for the full overview.
 
 ## Why is a GitHub release unsigned or blocked by macOS?
 

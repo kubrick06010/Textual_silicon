@@ -47,6 +47,7 @@ NS_ASSUME_NONNULL_BEGIN
 	NSString *_address;
 	NSString *_realName;
 	NSString *_accountName;
+	NSDictionary<NSString *, NSString *> *_metadata;
 	BOOL _isAway;
 	BOOL _isIRCop;
 	BOOL _isBot;

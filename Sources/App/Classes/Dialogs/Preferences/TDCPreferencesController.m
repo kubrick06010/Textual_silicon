@@ -61,6 +61,9 @@
 #import "TDCPreferencesNotificationConfigurationPrivate.h"
 #import "TDCPreferencesUserStyleSheetPrivate.h"
 #import "TDCPreferencesControllerPrivate.h"
+#import "IRCChannel.h"
+#import "IRCClientPrivate.h"
+#import "IRCv3Core.h"
 
 #if TEXTUAL_BUILT_WITH_SPARKLE_ENABLED == 1
 #import <Sparkle/Sparkle.h>
@@ -102,6 +105,7 @@ NS_ASSUME_NONNULL_BEGIN
 #define _toolbarItemIndexDefaultIRCopMessages		108009
 #define _toolbarItemIndexOffRecordMessaging			108010
 #define _toolbarItemIndexHiddenPreferences			108011 // unused
+#define _toolbarItemIndexIRCv3Privacy				108012
 
 #define _addonsToolbarInstalledAddonsMenuItemIndex		109000
 #define _addonsToolbarItemMultiplier					995
@@ -145,6 +149,11 @@ NS_ASSUME_NONNULL_BEGIN
 #endif
 
 @property (nonatomic, strong) IBOutlet NSView *contentViewHiddenPreferences;
+@property (nonatomic, strong, nullable) NSView *contentViewIRCv3Privacy;
+@property (nonatomic, strong, nullable) NSArray<NSButton *> *ircv3AvatarPolicyButtons;
+@property (nonatomic, strong, nullable) NSButton *ircv3UseDisplayNamesCheck;
+@property (nonatomic, strong, nullable) NSButton *ircv3UseChosenColorsCheck;
+@property (nonatomic, strong, nullable) NSTextField *ircv3AvatarCacheLabel;
 @property (nonatomic, weak) IBOutlet NSButton *checkForUpdatesDontCheck;
 @property (nonatomic, weak) IBOutlet NSButton *checkForUpdatesAutomaticallyCheck;
 @property (nonatomic, weak) IBOutlet NSButton *checkForUpdatesAutomaticallyDownload;
@@ -400,6 +409,7 @@ NS_ASSUME_NONNULL_BEGIN
 		_de(_toolbarItemIndexIncomingData, self.contentViewIncomingData, _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexFileTransfers, self.contentViewFileTransfers, _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexInlineMedia, self.contentViewInlineMedia, _toolbarItemIndexAdvanced)
+		_de(_toolbarItemIndexIRCv3Privacy, [self ircv3PrivacyContentView], _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexLogLocation, self.contentViewLogLocation, _toolbarItemIndexAdvanced);
 		_de(_toolbarItemIndexDefaultIdentity, self.contentViewDefaultIdentity, _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexDefaultIRCopMessages, self.contentViewDefaultIRCopMessages, _toolbarItemIndexAdvanced)
@@ -429,6 +439,158 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 
 #undef _de
+}
+
+#pragma mark -
+#pragma mark IRCv3 Privacy (draft/metadata-2 presentation)
+
+- (NSView *)ircv3PrivacyContentView
+{
+	if (self.contentViewIRCv3Privacy) {
+		[self ircv3PrivacyLoadValues];
+
+		return self.contentViewIRCv3Privacy;
+	}
+
+	NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 670.0, 340.0)];
+
+	NSTextField *policyTitle = [NSTextField labelWithString:TXLocalizationNotNeeded(@"Show avatars from other people:")];
+	policyTitle.font = [NSFont boldSystemFontOfSize:[NSFont systemFontSize]];
+
+	NSArray<NSString *> *policyTitles = @[
+		TXLocalizationNotNeeded(@"Never"),
+		TXLocalizationNotNeeded(@"Only in private conversations"),
+		TXLocalizationNotNeeded(@"Everyone")
+	];
+
+	NSMutableArray<NSButton *> *policyButtons = [NSMutableArray array];
+
+	for (NSUInteger index = 0; index < policyTitles.count; index++) {
+		NSButton *radio = [NSButton radioButtonWithTitle:policyTitles[index] target:self action:@selector(ircv3AvatarPolicyChanged:)];
+
+		radio.tag = (NSInteger)index;
+
+		[policyButtons addObject:radio];
+	}
+
+	self.ircv3AvatarPolicyButtons = policyButtons;
+
+	NSTextField *privacyNote = [NSTextField wrappingLabelWithString:TXLocalizationNotNeeded(@"Loading an avatar connects to a site the other person chose, which can reveal your IP address and when you are online. Only https links are loaded, without cookies; images over 1 MB, or that are not PNG, JPEG, GIF or WebP, are skipped. Your own avatar is always shown.")];
+	privacyNote.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+	privacyNote.textColor = [NSColor secondaryLabelColor];
+	privacyNote.preferredMaxLayoutWidth = 614.0;
+
+	self.ircv3UseDisplayNamesCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Show display names instead of nicknames")
+														  target:self
+														  action:@selector(ircv3PresentationOptionChanged:)];
+
+	self.ircv3UseChosenColorsCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Use nickname colors chosen by people")
+														  target:self
+														  action:@selector(ircv3PresentationOptionChanged:)];
+
+	NSButton *clearCacheButton = [NSButton buttonWithTitle:TXLocalizationNotNeeded(@"Clear Avatar Cache")
+													target:self
+													action:@selector(ircv3ClearAvatarCache:)];
+
+	self.ircv3AvatarCacheLabel = [NSTextField labelWithString:@""];
+	self.ircv3AvatarCacheLabel.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+	self.ircv3AvatarCacheLabel.textColor = [NSColor secondaryLabelColor];
+
+	NSStackView *cacheRow = [NSStackView stackViewWithViews:@[clearCacheButton, self.ircv3AvatarCacheLabel]];
+	cacheRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+	cacheRow.spacing = 10.0;
+
+	NSBox *separator = [NSBox new];
+	separator.boxType = NSBoxSeparator;
+
+	NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:policyTitle];
+	[views addObjectsFromArray:policyButtons];
+	[views addObjectsFromArray:@[privacyNote, separator, self.ircv3UseDisplayNamesCheck, self.ircv3UseChosenColorsCheck, cacheRow]];
+
+	NSStackView *stack = [NSStackView stackViewWithViews:views];
+	stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+	stack.alignment = NSLayoutAttributeLeading;
+	stack.spacing = 8.0;
+	stack.translatesAutoresizingMaskIntoConstraints = NO;
+
+	[stack setCustomSpacing:14.0 afterView:privacyNote];
+	[stack setCustomSpacing:14.0 afterView:separator];
+
+	[rootView addSubview:stack];
+
+	[NSLayoutConstraint activateConstraints:@[
+		[stack.topAnchor constraintEqualToAnchor:rootView.topAnchor constant:24.0],
+		[stack.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor constant:28.0],
+		[stack.trailingAnchor constraintEqualToAnchor:rootView.trailingAnchor constant:-28.0],
+		[stack.bottomAnchor constraintEqualToAnchor:rootView.bottomAnchor constant:-24.0],
+		[separator.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
+		/* Same width as the other panes: a narrower window pushes the
+		 Advanced toolbar item into the overflow menu. */
+		[rootView.widthAnchor constraintEqualToConstant:670.0]
+	]];
+
+	self.contentViewIRCv3Privacy = rootView;
+
+	[self ircv3PrivacyLoadValues];
+
+	return rootView;
+}
+
+- (void)ircv3PrivacyLoadValues
+{
+	NSUInteger policy = [TPCPreferences ircv3AvatarDisplayPolicy];
+
+	for (NSButton *radio in self.ircv3AvatarPolicyButtons) {
+		radio.state = ((NSUInteger)radio.tag == policy ? NSControlStateValueOn : NSControlStateValueOff);
+	}
+
+	self.ircv3UseDisplayNamesCheck.state = ([TPCPreferences ircv3UseDisplayNames] ? NSControlStateValueOn : NSControlStateValueOff);
+	self.ircv3UseChosenColorsCheck.state = ([TPCPreferences ircv3UseChosenNicknameColors] ? NSControlStateValueOn : NSControlStateValueOff);
+
+	[self ircv3UpdateAvatarCacheLabel];
+}
+
+- (void)ircv3UpdateAvatarCacheLabel
+{
+	IRCv3AvatarCache *cache = [IRCv3AvatarCache sharedCache];
+
+	self.ircv3AvatarCacheLabel.stringValue =
+	[NSString stringWithFormat:TXLocalizationNotNeeded(@"%lu images \u00B7 %@"),
+	 (unsigned long)cache.count,
+	 [NSByteCountFormatter stringFromByteCount:(long long)cache.byteCount countStyle:NSByteCountFormatterCountStyleMemory]];
+}
+
+- (void)ircv3ResyncProfilesInAllViews
+{
+	for (IRCClient *client in worldController().clientList) {
+		for (IRCChannel *channel in client.channelList) {
+			[client syncIRCv3ProfilesForChannel:channel];
+		}
+	}
+}
+
+- (void)ircv3AvatarPolicyChanged:(NSButton *)sender
+{
+	[TPCPreferences setIRCv3AvatarDisplayPolicy:(NSUInteger)sender.tag];
+
+	[self ircv3PrivacyLoadValues];
+
+	[self ircv3ResyncProfilesInAllViews];
+}
+
+- (void)ircv3PresentationOptionChanged:(id)sender
+{
+	[TPCPreferences setIRCv3UseDisplayNames:(self.ircv3UseDisplayNamesCheck.state == NSControlStateValueOn)];
+	[TPCPreferences setIRCv3UseChosenNicknameColors:(self.ircv3UseChosenColorsCheck.state == NSControlStateValueOn)];
+
+	[self ircv3ResyncProfilesInAllViews];
+}
+
+- (void)ircv3ClearAvatarCache:(id)sender
+{
+	[[IRCv3AvatarCache sharedCache] removeAll];
+
+	[self ircv3UpdateAvatarCacheLabel];
 }
 
 - (void)firstPane:(NSView *)view selectedItem:(NSInteger)selectedItem

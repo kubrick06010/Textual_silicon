@@ -161,6 +161,12 @@
                                                 <action selector="onPrefPaneSelected:" target="-2" id="h99-K3-frK"/>
                                             </connections>
                                         </menuItem>
+                                        <menuItem title="Privacy" tag="108012" id="sLc-P7-r4v">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="onPrefPaneSelected:" target="-2" id="sLc-P8-a1x"/>
+                                            </connections>
+                                        </menuItem>
                                         <menuItem isSeparatorItem="YES" id="4Q9-EF-TQw"/>
                                         <menuItem title="Log Location" tag="108007" id="naX-ng-Lmu">
                                             <modifierMask key="keyEquivalentModifierMask"/>

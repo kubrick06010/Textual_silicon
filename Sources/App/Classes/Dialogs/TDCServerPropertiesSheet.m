@@ -60,12 +60,14 @@
 #import "TDCPreferencesControllerPrivate.h"
 #import "TDCServerEndpointListSheetPrivate.h"
 #import "TDCServerPropertiesSheetPrivate.h"
+#import "IRCClientPrivate.h"
+#import "IRCv3Core.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 #define _tableDragToken		@"TDCServerPropertiesSheetTableDragToken"
 
-@interface TDCServerPropertiesSheet () <NSControlTextEditingDelegate>
+@interface TDCServerPropertiesSheet () <NSControlTextEditingDelegate, NSTextFieldDelegate>
 @property (nonatomic, strong, readwrite, nullable) IRCClient *client;
 @property (nonatomic, copy, readwrite, nullable) NSString *clientId;
 @property (nonatomic, strong) IRCClientConfigMutable *config;
@@ -83,6 +85,17 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) IBOutlet NSView *contentViewGeneral;
 @property (nonatomic, strong) IBOutlet NSView *contentViewHighlights;
 @property (nonatomic, strong) IBOutlet NSView *contentViewIdentity;
+@property (nonatomic, strong, nullable) NSView *contentViewProfile;
+@property (nonatomic, strong, nullable) NSTextField *profileAvatarURLField;
+@property (nonatomic, strong, nullable) NSTextField *profileAvatarStatusLabel;
+@property (nonatomic, strong, nullable) NSImageView *profileAvatarPreview;
+@property (nonatomic, strong, nullable) NSTextField *profileDisplayNameField;
+@property (nonatomic, strong, nullable) NSTextField *profileStatusField;
+@property (nonatomic, strong, nullable) NSTextField *profileHomepageField;
+@property (nonatomic, strong, nullable) NSColorWell *profileColorWell;
+@property (nonatomic, strong, nullable) NSButton *profileAutomaticColorCheck;
+@property (nonatomic, strong, nullable) NSButton *profilePublishCheck;
+@property (nonatomic, strong, nullable) NSButton *stayAwayOnReconnectCheck;
 @property (nonatomic, strong) IBOutlet NSView *contentViewNetworkSocket;
 @property (nonatomic, strong) IBOutlet NSView *contentViewProxyServer;
 @property (nonatomic, strong) IBOutlet NSView *contentViewProxyServerInputView;
@@ -508,6 +521,16 @@ NS_ASSUME_NONNULL_BEGIN
 #define _childItem(_label_, _identifier_) 	\
 	[[TVCContentNavigationOutlineViewItem alloc] initWithLabel:TXTLS(_label_) identifier:TDCServerPropertiesSheetSelection ##_identifier_ view:self.contentView ##_identifier_ firstResponder:nil]
 
+	if (self.contentViewProfile == nil) {
+		[self buildProfileContentView];
+	}
+
+	TVCContentNavigationOutlineViewItem *profileItem =
+	[[TVCContentNavigationOutlineViewItem alloc] initWithLabel:TXLocalizationNotNeeded(@"Profile")
+													identifier:TDCServerPropertiesSheetSelectionProfile
+														  view:self.contentViewProfile
+												firstResponder:nil];
+
 	NSArray *generalSectionChildren = @[
 		_childItem(@"TDCServerPropertiesSheet[8zc-6y]", AddressBook),
 		_childItem(@"TDCServerPropertiesSheet[5oz-07]", Autojoin),
@@ -515,6 +538,7 @@ NS_ASSUME_NONNULL_BEGIN
 		_childItem(@"TDCServerPropertiesSheet[8ug-ka]", Encoding),
 		_childItem(@"TDCServerPropertiesSheet[ehx-4d]", General),
 		_childItem(@"TDCServerPropertiesSheet[8ik-qo]", Identity),
+		profileItem,
 		_childItem(@"TDCServerPropertiesSheet[jtx-hn]", Highlights),
 		_childItem(@"TDCServerPropertiesSheet[j34-yr]", DisconnectMessages),
 	];
@@ -550,6 +574,410 @@ NS_ASSUME_NONNULL_BEGIN
 	self.navigationOutlineView.expandParentOnDoubleClick = YES;
 
 	[self.navigationOutlineView expandItem:navigationTreeMatrix[0]];
+}
+
+#pragma mark -
+#pragma mark Profile (IRCv3 draft/metadata-2)
+
+- (NSTextField *)profileLabel:(NSString *)text
+{
+	NSTextField *label = [NSTextField labelWithString:text];
+
+	label.alignment = NSTextAlignmentRight;
+
+	return label;
+}
+
+- (NSTextField *)profileHelpLabel:(NSString *)text
+{
+	NSTextField *label = [NSTextField wrappingLabelWithString:text];
+
+	label.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+	label.textColor = [NSColor secondaryLabelColor];
+	label.preferredMaxLayoutWidth = 360.0;
+
+	return label;
+}
+
+- (NSTextField *)profileTextFieldWithPlaceholder:(nullable NSString *)placeholder
+{
+	NSTextField *field = [NSTextField textFieldWithString:@""];
+
+	field.placeholderString = placeholder;
+	field.delegate = self;
+
+	[field.widthAnchor constraintGreaterThanOrEqualToConstant:300.0].active = YES;
+
+	return field;
+}
+
+- (void)buildProfileContentView
+{
+	NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 600.0, 460.0)];
+	rootView.translatesAutoresizingMaskIntoConstraints = NO;
+
+	/* Avatar */
+	self.profileAvatarURLField = [self profileTextFieldWithPlaceholder:@"https://example.com/me.png"];
+
+	self.profileAvatarStatusLabel = [self profileHelpLabel:@""];
+
+	/* Wrap within the URL field's width instead of truncating to one line. */
+	self.profileAvatarStatusLabel.preferredMaxLayoutWidth = 300.0;
+	self.profileAvatarStatusLabel.maximumNumberOfLines = 0;
+	[self.profileAvatarStatusLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
+															forOrientation:NSLayoutConstraintOrientationVertical];
+
+	NSStackView *avatarFieldStack = [NSStackView stackViewWithViews:@[self.profileAvatarURLField, self.profileAvatarStatusLabel]];
+	avatarFieldStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+	avatarFieldStack.alignment = NSLayoutAttributeLeading;
+	avatarFieldStack.spacing = 4.0;
+
+	self.profileAvatarPreview = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"person.crop.circle" accessibilityDescription:TXLocalizationNotNeeded(@"No avatar")] ?: [NSImage new]];
+	self.profileAvatarPreview.imageScaling = NSImageScaleProportionallyUpOrDown;
+	self.profileAvatarPreview.wantsLayer = YES;
+	self.profileAvatarPreview.layer.cornerRadius = 28.0;
+	self.profileAvatarPreview.layer.masksToBounds = YES;
+	self.profileAvatarPreview.contentTintColor = [NSColor tertiaryLabelColor];
+	[self.profileAvatarPreview.widthAnchor constraintEqualToConstant:56.0].active = YES;
+	[self.profileAvatarPreview.heightAnchor constraintEqualToConstant:56.0].active = YES;
+
+	NSStackView *avatarRow = [NSStackView stackViewWithViews:@[avatarFieldStack, self.profileAvatarPreview]];
+	avatarRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+	avatarRow.alignment = NSLayoutAttributeTop;
+	avatarRow.spacing = 14.0;
+
+	/* Text fields */
+	self.profileDisplayNameField = [self profileTextFieldWithPlaceholder:TXLocalizationNotNeeded(@"Shown instead of your nickname")];
+	self.profileStatusField = [self profileTextFieldWithPlaceholder:TXLocalizationNotNeeded(@"What are you up to?")];
+	self.profileHomepageField = [self profileTextFieldWithPlaceholder:@"https://"];
+
+	/* Nickname color */
+	self.profileColorWell = [NSColorWell new];
+	[self.profileColorWell.widthAnchor constraintEqualToConstant:44.0].active = YES;
+	[self.profileColorWell.heightAnchor constraintEqualToConstant:24.0].active = YES;
+	self.profileColorWell.target = self;
+	self.profileColorWell.action = @selector(profileColorChanged:);
+
+	self.profileAutomaticColorCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Automatic")
+														   target:self
+														   action:@selector(profileAutomaticColorChanged:)];
+
+	NSStackView *colorRow = [NSStackView stackViewWithViews:@[self.profileColorWell, self.profileAutomaticColorCheck]];
+	colorRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+	colorRow.spacing = 10.0;
+
+	self.profilePublishCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Publish profile on servers that support it")
+													target:self
+													action:@selector(profilePublishChanged:)];
+
+	/* Presence (draft/pre-away) */
+	self.stayAwayOnReconnectCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Stay away when reconnecting")
+														 target:nil
+														 action:nil];
+
+	NSStackView *presenceStack = [NSStackView stackViewWithViews:@[
+		self.stayAwayOnReconnectCheck,
+		[self profileHelpLabel:TXLocalizationNotNeeded(@"If you were away, Textual Silicon reconnects already marked away with the same message, so nobody sees you come online. Uses IRCv3 pre-away when the server supports it.")]
+	]];
+	presenceStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+	presenceStack.alignment = NSLayoutAttributeLeading;
+	presenceStack.spacing = 4.0;
+
+	/* Account (draft/account-registration) */
+	NSButton *registerButton = [NSButton buttonWithTitle:TXLocalizationNotNeeded(@"Register Account\u2026")
+												  target:self
+												  action:@selector(registerAccount:)];
+
+	NSStackView *accountStack = [NSStackView stackViewWithViews:@[
+		registerButton,
+		[self profileHelpLabel:TXLocalizationNotNeeded(@"Creates an account on this server while connected (IRCv3 account registration). The password is saved as your Personal Password.")]
+	]];
+	accountStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+	accountStack.alignment = NSLayoutAttributeLeading;
+	accountStack.spacing = 4.0;
+
+	NSTextField *profileTitle = [NSTextField labelWithString:TXLocalizationNotNeeded(@"Profile")];
+	profileTitle.font = [NSFont boldSystemFontOfSize:[NSFont systemFontSize]];
+	profileTitle.alignment = NSTextAlignmentRight;
+
+	NSGridView *grid = [NSGridView gridViewWithViews:@[
+		@[profileTitle, [self profileHelpLabel:TXLocalizationNotNeeded(@"Shared with servers that support IRCv3 draft/metadata-2.")]],
+		@[[self profileLabel:TXLocalizationNotNeeded(@"Avatar URL:")], avatarRow],
+		@[[self profileLabel:TXLocalizationNotNeeded(@"Display name:")], self.profileDisplayNameField],
+		@[[self profileLabel:TXLocalizationNotNeeded(@"Status:")], self.profileStatusField],
+		@[[self profileLabel:TXLocalizationNotNeeded(@"Homepage:")], self.profileHomepageField],
+		@[[self profileLabel:TXLocalizationNotNeeded(@"Nickname color:")], colorRow],
+		@[[NSGridCell emptyContentView], self.profilePublishCheck],
+		@[[self profileLabel:TXLocalizationNotNeeded(@"Presence:")], presenceStack],
+		@[[self profileLabel:TXLocalizationNotNeeded(@"Account:")], accountStack]
+	]];
+
+	grid.translatesAutoresizingMaskIntoConstraints = NO;
+	grid.rowSpacing = 10.0;
+	grid.columnSpacing = 10.0;
+	grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
+	[grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+	[grid columnAtIndex:0].width = 120.0;
+
+	/* Avatar row and the multi-line stacks align to the top of their row */
+	[grid rowAtIndex:1].rowAlignment = NSGridRowAlignmentNone;
+	[grid rowAtIndex:1].yPlacement = NSGridCellPlacementTop;
+	[grid rowAtIndex:7].topPadding = 10.0;
+	[grid rowAtIndex:7].rowAlignment = NSGridRowAlignmentNone;
+	[grid rowAtIndex:7].yPlacement = NSGridCellPlacementTop;
+	[grid rowAtIndex:8].rowAlignment = NSGridRowAlignmentNone;
+	[grid rowAtIndex:8].yPlacement = NSGridCellPlacementTop;
+
+	[rootView addSubview:grid];
+
+	NSLayoutConstraint *bottomConstraint = [grid.bottomAnchor constraintLessThanOrEqualToAnchor:rootView.bottomAnchor constant:-20.0];
+
+	[NSLayoutConstraint activateConstraints:@[
+		[grid.topAnchor constraintEqualToAnchor:rootView.topAnchor constant:20.0],
+		[grid.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor constant:20.0],
+		[grid.trailingAnchor constraintLessThanOrEqualToAnchor:rootView.trailingAnchor constant:-20.0],
+		bottomConstraint
+	]];
+
+	self.contentViewProfile = rootView;
+}
+
+- (void)loadProfileConfig
+{
+	if (self.contentViewProfile == nil) {
+		return;
+	}
+
+	NSDictionary<NSString *, NSString *> *profile = self.config.profileMetadata;
+
+	self.profileAvatarURLField.stringValue = (profile[IRCv3MetadataKeyAvatar] ?: @"");
+	self.profileDisplayNameField.stringValue = (profile[IRCv3MetadataKeyDisplayName] ?: @"");
+	self.profileStatusField.stringValue = (profile[IRCv3MetadataKeyStatus] ?: @"");
+	self.profileHomepageField.stringValue = (profile[IRCv3MetadataKeyHomepage] ?: @"");
+
+	NSString *colorString = IRCv3NormalizedMetadataColor(profile[IRCv3MetadataKeyColor]);
+	NSColor *color = [self profileColorFromHexString:colorString];
+
+	self.profileAutomaticColorCheck.state = (color == nil ? NSControlStateValueOn : NSControlStateValueOff);
+	self.profileColorWell.color = (color ?: [NSColor systemTealColor]);
+	self.profileColorWell.enabled = (color != nil);
+
+	self.profilePublishCheck.state = (self.config.publishProfileMetadata ? NSControlStateValueOn : NSControlStateValueOff);
+
+	self.stayAwayOnReconnectCheck.state = (self.config.stayAwayOnReconnect ? NSControlStateValueOn : NSControlStateValueOff);
+
+	[self updateProfileAvatarStatusFetchingPreview:YES];
+}
+
+- (void)saveProfileConfig
+{
+	if (self.contentViewProfile == nil) {
+		return;
+	}
+
+	NSMutableDictionary<NSString *, NSString *> *profile = [NSMutableDictionary dictionary];
+
+	profile[IRCv3MetadataKeyAvatar] = self.profileAvatarURLField.stringValue;
+	profile[IRCv3MetadataKeyDisplayName] = self.profileDisplayNameField.stringValue;
+	profile[IRCv3MetadataKeyStatus] = self.profileStatusField.stringValue;
+	profile[IRCv3MetadataKeyHomepage] = self.profileHomepageField.stringValue;
+
+	if (self.profileAutomaticColorCheck.state != NSControlStateValueOn) {
+		NSString *colorString = [self profileHexStringFromColor:self.profileColorWell.color];
+
+		if (colorString) {
+			profile[IRCv3MetadataKeyColor] = colorString;
+		}
+	}
+
+	self.config.profileMetadata = IRCv3SanitizedMetadataProfile(profile);
+
+	self.config.publishProfileMetadata = (self.profilePublishCheck.state == NSControlStateValueOn);
+
+	self.config.stayAwayOnReconnect = (self.stayAwayOnReconnectCheck.state == NSControlStateValueOn);
+}
+
+- (nullable NSString *)profileValidationError
+{
+	if (self.contentViewProfile == nil) {
+		return nil;
+	}
+
+	NSString *avatar = [self.profileAvatarURLField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if (avatar.length > 0 && IRCv3IsValidAvatarURLString(avatar) == NO) {
+		return TXLocalizationNotNeeded(@"The avatar URL must be a public https:// link to a PNG, JPEG, GIF or WebP image.");
+	}
+
+	NSString *homepage = [self.profileHomepageField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if (homepage.length > 0 && IRCv3SanitizedMetadataValue(IRCv3MetadataKeyHomepage, homepage) == nil) {
+		return TXLocalizationNotNeeded(@"The homepage must be an http:// or https:// link without spaces.");
+	}
+
+	NSString *displayName = self.profileDisplayNameField.stringValue;
+
+	if ([displayName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length > 0 &&
+		IRCv3SanitizedMetadataValue(IRCv3MetadataKeyDisplayName, displayName) == nil)
+	{
+		return [NSString stringWithFormat:TXLocalizationNotNeeded(@"The display name can have at most %lu characters."), (unsigned long)IRCv3MetadataMaximumDisplayNameLength];
+	}
+
+	NSString *status = self.profileStatusField.stringValue;
+
+	if ([status stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length > 0 &&
+		IRCv3SanitizedMetadataValue(IRCv3MetadataKeyStatus, status) == nil)
+	{
+		return [NSString stringWithFormat:TXLocalizationNotNeeded(@"The status can have at most %lu characters."), (unsigned long)IRCv3MetadataMaximumStatusLength];
+	}
+
+	return nil;
+}
+
+- (nullable NSColor *)profileColorFromHexString:(nullable NSString *)hexString
+{
+	if (hexString.length != 7) {
+		return nil;
+	}
+
+	unsigned int rgb = 0;
+
+	if ([[NSScanner scannerWithString:[hexString substringFromIndex:1]] scanHexInt:&rgb] == NO) {
+		return nil;
+	}
+
+	return [NSColor colorWithSRGBRed:((rgb >> 16) & 0xFF) / 255.0
+							   green:((rgb >> 8) & 0xFF) / 255.0
+								blue:(rgb & 0xFF) / 255.0
+							   alpha:1.0];
+}
+
+- (nullable NSString *)profileHexStringFromColor:(nullable NSColor *)color
+{
+	NSColor *srgbColor = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+
+	if (srgbColor == nil) {
+		return nil;
+	}
+
+	int red = (int)lround(MAX(0.0, MIN(1.0, srgbColor.redComponent)) * 255.0);
+	int green = (int)lround(MAX(0.0, MIN(1.0, srgbColor.greenComponent)) * 255.0);
+	int blue = (int)lround(MAX(0.0, MIN(1.0, srgbColor.blueComponent)) * 255.0);
+
+	return [NSString stringWithFormat:@"#%02x%02x%02x", red, green, blue];
+}
+
+- (void)updateProfileAvatarStatusFetchingPreview:(BOOL)fetchPreview
+{
+	NSString *avatar = [self.profileAvatarURLField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	IRCClient *client = self.client;
+
+	BOOL serverSupportsMetadata = (client.isLoggedIn && [client isCapabilityEnabled:ClientIRCv3SupportedCapabilityMetadata]);
+
+	NSString *statusText = nil;
+	NSColor *statusColor = [NSColor secondaryLabelColor];
+
+	if (avatar.length == 0) {
+		statusText = TXLocalizationNotNeeded(@"Paste a public https:// link to an image. IRCv3 apps that show avatars display it next to your nickname.");
+	} else if (IRCv3IsValidAvatarURLString(avatar) == NO) {
+		statusText = TXLocalizationNotNeeded(@"Use an https:// link to a PNG, JPEG, GIF or WebP image.");
+		statusColor = [NSColor systemRedColor];
+	} else if (client.isLoggedIn == NO) {
+		statusText = TXLocalizationNotNeeded(@"Sent when you connect to a server that supports draft/metadata-2.");
+	} else if (serverSupportsMetadata) {
+		statusText = TXLocalizationNotNeeded(@"This server supports draft/metadata-2. Your profile is sent when you save.");
+		statusColor = [NSColor systemGreenColor];
+	} else {
+		statusText = TXLocalizationNotNeeded(@"This server does not offer draft/metadata-2. Your profile is saved and sent if the server adds support.");
+		statusColor = [NSColor systemOrangeColor];
+	}
+
+	self.profileAvatarStatusLabel.stringValue = statusText;
+	self.profileAvatarStatusLabel.textColor = statusColor;
+
+	NSImage *placeholder = [NSImage imageWithSystemSymbolName:@"person.crop.circle" accessibilityDescription:TXLocalizationNotNeeded(@"No avatar")];
+
+	if (fetchPreview == NO) {
+		return;
+	}
+
+	if (IRCv3IsValidAvatarURLString(avatar) == NO) {
+		self.profileAvatarPreview.image = placeholder;
+
+		return;
+	}
+
+	__weak TDCServerPropertiesSheet *weakSelf = self;
+
+	[[IRCv3AvatarCache sharedCache] fetchDataURIForURLString:avatar completion:^(NSString *dataURI) {
+		TDCServerPropertiesSheet *strongSelf = weakSelf;
+
+		if (strongSelf == nil) {
+			return;
+		}
+
+		NSString *currentAvatar = [strongSelf.profileAvatarURLField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+		if ([currentAvatar isEqualToString:avatar] == NO) {
+			return;
+		}
+
+		NSImage *image = nil;
+		NSRange base64Marker = [dataURI rangeOfString:@"base64,"];
+
+		if (base64Marker.location != NSNotFound) {
+			NSData *imageData = [[NSData alloc] initWithBase64EncodedString:[dataURI substringFromIndex:NSMaxRange(base64Marker)] options:0];
+
+			image = (imageData ? [[NSImage alloc] initWithData:imageData] : nil);
+		}
+
+		if (image == nil) {
+			strongSelf.profileAvatarStatusLabel.stringValue = TXLocalizationNotNeeded(@"Could not load that image. Check that the link is public, is a PNG, JPEG, GIF or WebP image, and is under 1 MB.");
+			strongSelf.profileAvatarStatusLabel.textColor = [NSColor systemOrangeColor];
+		}
+
+		strongSelf.profileAvatarPreview.image = (image ?: placeholder);
+	}];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification *)notification
+{
+	if (notification.object == self.profileAvatarURLField) {
+		[self updateProfileAvatarStatusFetchingPreview:YES];
+	}
+}
+
+- (void)profileColorChanged:(id)sender
+{
+	self.profileAutomaticColorCheck.state = NSControlStateValueOff;
+}
+
+- (void)profileAutomaticColorChanged:(id)sender
+{
+	self.profileColorWell.enabled = (self.profileAutomaticColorCheck.state != NSControlStateValueOn);
+}
+
+- (void)profilePublishChanged:(id)sender
+{
+	[self updateProfileAvatarStatusFetchingPreview:NO];
+}
+
+- (void)registerAccount:(id)sender
+{
+	IRCClient *client = self.client;
+
+	if (client == nil || client.supportsIRCv3AccountRegistration == NO) {
+		NSAlert *alert = [NSAlert new];
+		alert.messageText = TXLocalizationNotNeeded(@"Account registration is not available");
+		alert.informativeText = TXLocalizationNotNeeded(@"Connect to this server first. Registration needs a server that supports IRCv3 account registration (draft/account-registration).");
+		[alert addButtonWithTitle:TXLocalizationNotNeeded(@"OK")];
+		[alert runModal];
+
+		return;
+	}
+
+	[client presentIRCv3AccountRegistrationPrompt];
 }
 
 - (void)populateEncodings
@@ -720,6 +1148,7 @@ NS_ASSUME_NONNULL_BEGIN
 	[@[
 	   @(TDCServerPropertiesSheetSelectionGeneral),
 	   @(TDCServerPropertiesSheetSelectionIdentity),
+	   @(TDCServerPropertiesSheetSelectionProfile),
 	   @(TDCServerPropertiesSheetSelectionDisconnectMessages),
 	   @(TDCServerPropertiesSheetSelectionProxyServer),
 	   ] mutableCopy];
@@ -768,6 +1197,24 @@ NS_ASSUME_NONNULL_BEGIN
 			break;
 		}
 
+		case TDCServerPropertiesSheetSelectionProfile:
+		{
+			NSString *profileError = [self profileValidationError];
+
+			if (profileError != nil) {
+				[self.navigationOutlineView navigateToItemWithIdentifier:TDCServerPropertiesSheetSelectionProfile];
+
+				NSAlert *alert = [NSAlert new];
+				alert.messageText = TXLocalizationNotNeeded(@"Check your profile");
+				alert.informativeText = profileError;
+				[alert addButtonWithTitle:TXLocalizationNotNeeded(@"OK")];
+				[alert runModal];
+
+				return NO;
+			}
+
+			break;
+		}
 		case TDCServerPropertiesSheetSelectionDisconnectMessages:
 		{
 			if ([self okOrErrorForTextField:self.normalLeavingCommentTextField inSelection:selection] == NO) {
@@ -858,6 +1305,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)underlyingConfigurationChanged:(NSNotification *)notification
 {
 	IRCClient *client = notification.object;
+
+	if ([notification.userInfo[@"ircv3AccountRegistration"] boolValue]) {
+		NSString *password = (client.config.nicknamePassword ?: @"");
+
+		self.config.nicknamePassword = password;
+		self.nicknamePasswordTextField.stringValue = password;
+
+		return;
+	}
 
 	NSWindow *window = self.sheet.deepestWindow;
 	
@@ -1031,6 +1487,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)loadConfigPostflight
 {
+	[self loadProfileConfig];
+
 	[self setChannelListPredicate];
 
 	[self updateAddressBookPage];
@@ -1067,6 +1525,9 @@ NS_ASSUME_NONNULL_BEGIN
 	self.config.validateServerCertificateChain = (self.validateServerCertificateChainCheck.state == NSControlStateValueOn);
 
 	self.config.cipherSuites = self.preferredCipherSuitesButton.selectedTag;
+
+	/* Profile (IRCv3 draft/metadata-2) */
+	[self saveProfileConfig];
 
 	/* Identity */
 	self.config.nickname = self.nicknameTextField.value;

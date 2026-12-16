@@ -176,6 +176,15 @@ typedef NS_ENUM(NSUInteger, TVCLogMessagePresentationStyle) {
 + (BOOL)sendTypingIndicators;
 + (BOOL)displayTypingIndicators;
 
+/* IRCv3 draft/metadata-2 presentation. Policy values match IRCv3AvatarDisplayPolicy
+ (0 = never, 1 = private conversations only, 2 = everyone). */
++ (NSUInteger)ircv3AvatarDisplayPolicy;
++ (void)setIRCv3AvatarDisplayPolicy:(NSUInteger)ircv3AvatarDisplayPolicy;
++ (BOOL)ircv3UseDisplayNames;
++ (void)setIRCv3UseDisplayNames:(BOOL)ircv3UseDisplayNames;
++ (BOOL)ircv3UseChosenNicknameColors;
++ (void)setIRCv3UseChosenNicknameColors:(BOOL)ircv3UseChosenNicknameColors;
+
 + (BOOL)giveFocusOnMessageCommand;
 
 + (BOOL)amsgAllConnections;

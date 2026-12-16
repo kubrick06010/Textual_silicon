@@ -266,6 +266,14 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) IRCv3OwnMessageTracker *ownMessageTracker;
 @property (nonatomic, strong) IRCv3ReconnectPolicy *reconnectPolicy;
 @property (nonatomic, strong) IRCv3UnsentMessageStore *unsentMessageStore;
+@property (nonatomic, strong) IRCv3RedactionTracker *redactionTracker;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *publishedProfileMetadata;
+@property (nonatomic, copy, nullable) NSString *lastAwayComment;
+@property (nonatomic, copy, nullable) NSString *awayCommentToRestore;
+@property (nonatomic, assign) BOOL awayRestoreSentBeforeRegistration;
+@property (nonatomic, copy, nullable) NSString *pendingRegistrationAccountName;
+@property (nonatomic, copy, nullable) NSString *pendingRegistrationPassword;
+@property (nonatomic, assign) BOOL utf8OnlyNoticeShown;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
 @property (nonatomic, copy, nullable) NSString *reclaimMonitoredNickname;
 @property (nonatomic, strong) NSMutableSet<NSString *> *monitoredQueryNicknames;
@@ -371,6 +379,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.ownMessageTracker = [IRCv3OwnMessageTracker new];
 	self.reconnectPolicy = [IRCv3ReconnectPolicy new];
 	self.unsentMessageStore = [IRCv3UnsentMessageStore new];
+	self.redactionTracker = [IRCv3RedactionTracker new];
 	self.monitoredQueryNicknames = [NSMutableSet set];
 	self.queryOnlineStatusByNickname = [NSMutableDictionary dictionary];
 	self.pendingReplyDraftsByChannelId = [NSMutableDictionary dictionary];
@@ -474,6 +483,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.ownMessageTracker = nil;
 	self.reconnectPolicy = nil;
 	self.unsentMessageStore = nil;
+	self.redactionTracker = nil;
 	self.reclaimMonitoredNickname = nil;
 	self.monitoredQueryNicknames = nil;
 	self.queryOnlineStatusByNickname = nil;
@@ -500,6 +510,11 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 }
 
 - (void)updateConfig:(IRCClientConfig *)config updateSelection:(BOOL)updateSelection
+{
+	[self _updateConfig:config updateSelection:updateSelection notificationUserInfo:nil];
+}
+
+- (void)_updateConfig:(IRCClientConfig *)config updateSelection:(BOOL)updateSelection notificationUserInfo:(nullable NSDictionary *)notificationUserInfo
 {
 	NSParameterAssert(config != nil);
 
@@ -651,8 +666,13 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	[self populateISONTrackedUsersList];
 
+	/* Publish IRCv3 profile changes (draft/metadata-2) and refresh our own profile in open views */
+	[self _ircv3PublishProfileMetadataIfNeeded];
+
+	[self _ircv3LocalProfileDidChange];
+
 	/* Post notification */
-	[RZNotificationCenter() postNotificationName:IRCClientConfigurationWasUpdatedNotification object:self];
+	[RZNotificationCenter() postNotificationName:IRCClientConfigurationWasUpdatedNotification object:self userInfo:notificationUserInfo];
 }
 
 - (void)reloadServerListItems
@@ -1359,6 +1379,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self.readMarkerTracker clearTarget:channel.name];
 	[self.reactionTracker clearTarget:channel.name];
 	[self.ownMessageTracker clearTarget:channel.name];
+	[self.redactionTracker clearTarget:channel.name];
 	[self.unsentMessageStore removeRecordsForTarget:channel.name];
 	[self _unmonitorNicknameForPrivateMessageQuery:channel];
 	[self clearPendingReplyDraftForChannel:channel];
@@ -1447,14 +1468,33 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 #pragma mark -
 #pragma mark Encoding
 
+- (NSStringEncoding)effectivePrimaryEncoding
+{
+	/* IRCv3 UTF8ONLY: the server only accepts UTF-8. */
+	if (self.supportInfo.utf8Only) {
+		return NSUTF8StringEncoding;
+	}
+
+	return self.config.primaryEncoding;
+}
+
+- (NSStringEncoding)effectiveFallbackEncoding
+{
+	if (self.supportInfo.utf8Only) {
+		return NSUTF8StringEncoding;
+	}
+
+	return self.config.fallbackEncoding;
+}
+
 - (nullable NSData *)convertToCommonEncoding:(NSString *)string
 {
 	NSParameterAssert(string != nil);
 
-	NSData *data = [string dataUsingEncoding:self.config.primaryEncoding allowLossyConversion:NO];
+	NSData *data = [string dataUsingEncoding:self.effectivePrimaryEncoding allowLossyConversion:NO];
 
 	if (data == nil) {
-		data = [string dataUsingEncoding:self.config.fallbackEncoding allowLossyConversion:NO];
+		data = [string dataUsingEncoding:self.effectiveFallbackEncoding allowLossyConversion:NO];
 
 		if (data == nil) {
 			data = [string dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:YES];
@@ -1473,9 +1513,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 {
 	NSParameterAssert(data != nil);
 
-	NSString *string = [NSString stringWithBytes:data.bytes length:data.length encoding:self.config.primaryEncoding];
+	NSString *string = [NSString stringWithBytes:data.bytes length:data.length encoding:self.effectivePrimaryEncoding];
 
 	if (string == nil) {
+		/* Fall back to the configured encoding so a misbehaving server never makes a line disappear. */
 		string = [NSString stringWithBytes:data.bytes length:data.length encoding:self.config.fallbackEncoding];
 
 		if (string == nil) {
@@ -6707,6 +6748,8 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	self.autojoinDelayedWarningCount = 0;
 
+	BOOL wasLoggedIn = self.isLoggedIn;
+
 	self.isConnected = NO;
 	self.isConnecting = NO;
 	self.isLoggedIn = NO;
@@ -6719,6 +6762,20 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	self.isWaitingForNickServ = NO;
 	self.serverHasNickServ = NO;
 	self.userIsIdentifiedWithNickServ = NO;
+
+	/* Remember away state so it can be restored after reconnecting (draft/pre-away when available),
+	 preserving any pending away comment if a reconnect attempt fails before registration. */
+	self.awayCommentToRestore = IRCv3NextAwayCommentToRestoreOnDisconnect(self.config.stayAwayOnReconnect,
+																		  wasLoggedIn,
+																		  self.userIsAway,
+																		  self.lastAwayComment,
+																		  self.awayCommentToRestore);
+	self.awayRestoreSentBeforeRegistration = NO;
+
+	self.publishedProfileMetadata = nil;
+	self.pendingRegistrationAccountName = nil;
+	self.pendingRegistrationPassword = nil;
+	self.utf8OnlyNoticeShown = NO;
 
 	self.userIsAway = NO;
 	self.userIsIRCop = NO;
@@ -7347,6 +7404,31 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 				break;
 			}
+			case IRCRemoteCommandMetadata: // Command: METADATA (draft/metadata-2)
+			{
+				[self receiveMetadata:message];
+
+				break;
+			}
+			case IRCRemoteCommandRedact: // Command: REDACT (draft/message-redaction)
+			{
+				[self receiveRedact:message];
+
+				break;
+			}
+			case IRCRemoteCommandRename: // Command: RENAME (draft/channel-rename)
+			{
+				[self receiveRename:message];
+
+				break;
+			}
+			case IRCRemoteCommandRegister: // Command: REGISTER (draft/account-registration)
+			case IRCRemoteCommandVerify: // Command: VERIFY (draft/account-registration)
+			{
+				[self receiveAccountRegistrationReply:message];
+
+				break;
+			}
 			default:
 			{
 				if ([message.command isEqualToString:@"TAGMSG"]) {
@@ -7627,7 +7709,29 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			return;
 		}
 
+		/* IRCv3 +draft/channel-context: a private message that refers to a channel
+		 we are in is shown in that channel, marked as private. */
+		NSString *contextChannelName = nil;
+
+		if ([self nicknameIsMyself:target]) {
+			contextChannelName = IRCv3ChannelContextFromTags(m.messageTags, self.supportInfo.channelNamePrefixes);
+
+			IRCChannel *contextChannel = (contextChannelName ? [self findChannel:contextChannelName] : nil);
+
+			if (contextChannel == nil || contextChannel.isChannel == NO || contextChannel.isActive == NO) {
+				contextChannelName = nil;
+			}
+		}
+
 		decryptionBlock = ^(NSString *originalString, BOOL wasEncrypted) {
+			if (contextChannelName != nil && wasEncrypted == NO) {
+				NSString *privateText = [NSString stringWithFormat:TXLocalizationNotNeeded(@"(only you can see this) %@"), originalString];
+
+				[self _receiveText_Public:m lineType:lineType target:contextChannelName text:privateText wasEncrypted:NO];
+
+				return;
+			}
+
 			[self _receiveText_Private:m lineType:lineType target:target text:originalString wasEncrypted:wasEncrypted];
 		};
 	}
@@ -9433,6 +9537,17 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		 asType:TVCLogLineTypeDebug
 		command:m.command
 	 receivedAt:m.receivedAt];
+
+	if (reply.type == IRCv3StandardReplyTypeFail &&
+		self.pendingRegistrationAccountName != nil &&
+		([reply.command isEqualToStringIgnoringCase:@"REGISTER"] || [reply.command isEqualToStringIgnoringCase:@"VERIFY"]))
+	{
+		self.pendingRegistrationAccountName = nil;
+		self.pendingRegistrationPassword = nil;
+
+		[self _presentIRCv3AccountRegistrationAlertWithTitle:TXLocalizationNotNeeded(@"Account registration failed")
+														 body:(reply.descriptionText.length > 0 ? reply.descriptionText : reply.code)];
+	}
 }
 
 - (void)receiveChangeHost:(IRCMessage *)m
@@ -9940,6 +10055,30 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			break;
 		}
+		case ClientIRCv3SupportedCapabilityMetadata:
+		{
+			stringValue = @"metadata-2";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityMessageRedaction:
+		{
+			stringValue = @"message-redaction";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityChannelRename:
+		{
+			stringValue = @"channel-rename";
+
+			break;
+		}
+		case ClientIRCv3SupportedCapabilityPreAway:
+		{
+			stringValue = @"pre-away";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityMessageTags:
 		{
 			stringValue = @"message-tags";
@@ -10096,6 +10235,22 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			   [capabilityString isEqualToStringIgnoringCase:@"draft/multiline"])
 	{
 		return ClientIRCv3SupportedCapabilityMultiline;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"draft/metadata-2"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"metadata-2"])
+	{
+		return ClientIRCv3SupportedCapabilityMetadata;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"draft/message-redaction"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"message-redaction"])
+	{
+		return ClientIRCv3SupportedCapabilityMessageRedaction;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"draft/channel-rename"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"channel-rename"])
+	{
+		return ClientIRCv3SupportedCapabilityChannelRename;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"draft/pre-away"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"pre-away"])
+	{
+		return ClientIRCv3SupportedCapabilityPreAway;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"message-tags"]) {
 		return ClientIRCv3SupportedCapabilityMessageTags;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"labeled-response"]) {
@@ -10163,7 +10318,11 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	appendValue(ClientIRCv3SupportedCapabilityInviteNotify);
 	appendValue(ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL);
 	appendValue(ClientIRCv3SupportedCapabilityLabeledResponse);
+	appendValue(ClientIRCv3SupportedCapabilityMessageRedaction);
 	appendValue(ClientIRCv3SupportedCapabilityMessageTags);
+	appendValue(ClientIRCv3SupportedCapabilityMetadata);
+	appendValue(ClientIRCv3SupportedCapabilityChannelRename);
+	appendValue(ClientIRCv3SupportedCapabilityPreAway);
 	appendValue(ClientIRCv3SupportedCapabilityMultiline);
 	appendValue(ClientIRCv3SupportedCapabilityMultiPrefix);
 	appendValue(ClientIRCv3SupportedCapabilityPlayback);
@@ -10211,6 +10370,17 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	}
 
 	if ([self.capabilityNegotiator shouldSendCapEnd]) {
+		/* IRCv3 draft/pre-away: mark ourselves away before registration completes
+		 so we never appear online while reconnecting. */
+		if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPreAway] &&
+			self.awayCommentToRestore.length > 0 &&
+			self.awayRestoreSentBeforeRegistration == NO)
+		{
+			[self sendLine:[NSString stringWithFormat:@"AWAY :%@", self.awayCommentToRestore]];
+
+			self.awayRestoreSentBeforeRegistration = YES;
+		}
+
 		[self.capabilityNegotiator markRegistrationCompleted];
 
 		[self sendCapability:@"END" data:nil];
@@ -10250,7 +10420,11 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	 [capabilityString isEqualToStringIgnoringCase:@"chathistory"]				||
 	 [capabilityString isEqualToStringIgnoringCase:@"chghost"]					||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/chathistory"]		||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/channel-rename"]		||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/message-redaction"]	||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/metadata-2"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/multiline"]			||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/pre-away"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/read-marker"]		||
 	 [capabilityString isEqualToStringIgnoringCase:@"extended-join"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"extended-monitor"]			||
@@ -10329,12 +10503,28 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			self.multilineCapabilityName = capName;
 			self.multilineLimits = [IRCv3MultilineLimits limitsWithCapabilityValue:capValue];
 		}
+
+		if (capability == ClientIRCv3SupportedCapabilityMetadata && self.isLoggedIn) {
+			[self _ircv3StartMetadataSessionIfNeeded];
+		}
+
+		if (capability == ClientIRCv3SupportedCapabilityMessageRedaction) {
+			[self _syncIRCv3InteractionStateForAllChannels];
+		}
 	} else {
 		[self disableCapability:capability];
 
 		if (capability == ClientIRCv3SupportedCapabilityMultiline) {
 			self.multilineCapabilityName = nil;
 			self.multilineLimits = nil;
+		}
+
+		if (capability == ClientIRCv3SupportedCapabilityMetadata) {
+			self.publishedProfileMetadata = nil;
+		}
+
+		if (capability == ClientIRCv3SupportedCapabilityMessageRedaction) {
+			[self _syncIRCv3InteractionStateForAllChannels];
 		}
 	}
 }
@@ -10865,6 +11055,11 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	self.successfulConnects += 1;
 
+	/* IRCv3 profile (draft/metadata-2) and away restoration (draft/pre-away) */
+	[self _ircv3StartMetadataSessionIfNeeded];
+	[self _ircv3LocalProfileDidChange];
+	[self _ircv3RestoreAwayStatusAfterRegistrationIfNeeded];
+
 	/* Begin enforcing flood control */
 	[self.socket enforceFloodControl];
 
@@ -10966,6 +11161,35 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			break;
 		}
+		case 761: // RPL_KEYVALUE (draft/metadata-2)
+		case 766: // RPL_KEYNOTSET (draft/metadata-2)
+		{
+			IRCv3MetadataEvent *event = nil;
+
+			if (numeric == 761) {
+				event = [IRCv3MetadataEvent eventWithKeyValueNumericParameters:m.params];
+			} else {
+				event = [IRCv3MetadataEvent eventWithKeyNotSetNumericParameters:m.params];
+			}
+
+			if (event != nil) {
+				[self _applyIRCv3MetadataEvent:event];
+			}
+
+			break;
+		}
+		case 770: // RPL_METADATASUBOK (draft/metadata-2)
+		case 771: // RPL_METADATAUNSUBOK (draft/metadata-2)
+		case 772: // RPL_METADATASUBS (draft/metadata-2)
+		{
+			break;
+		}
+		case 774: // RPL_METADATASYNCLATER (draft/metadata-2)
+		{
+			[self _scheduleIRCv3MetadataSyncForTarget:[m paramAt:1] retryAfter:[m paramAt:2]];
+
+			break;
+		}
 		case RPL_YOURHOST:
 		case RPL_CREATED:
 		case RPL_MYINFO:
@@ -10991,6 +11215,15 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			NSString *configuration = [params componentsJoinedByString:@" "];
 
 			[self.supportInfo processConfigurationData:configuration];
+
+			if (self.supportInfo.utf8Only &&
+				self.utf8OnlyNoticeShown == NO &&
+				self.config.primaryEncoding != NSUTF8StringEncoding)
+			{
+				self.utf8OnlyNoticeShown = YES;
+
+				[self printDebugInformationToConsole:TXLocalizationNotNeeded(@"This server only accepts UTF-8 (UTF8ONLY). Textual Silicon sends and reads UTF-8 on this connection and ignores the encoding chosen in Server Properties.")];
+			}
 
 			if (self.isLoggedIn) {
 				[self _syncPrimaryNicknameReclaimMonitorIfNeeded];
@@ -14384,6 +14617,8 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		[self send:@"AWAY", nil];
 	}
 
+	self.lastAwayComment = (setAway ? comment : nil);
+
 	NSString *newNickname = nil;
 
 	if (setAway) {
@@ -14615,7 +14850,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		return NO;
 	}
 
-	IRCIsonBatchEncodingPolicy encodingPolicy = IRCIsonBatchEncodingPolicyMake(self.config.primaryEncoding, self.config.fallbackEncoding);
+	IRCIsonBatchEncodingPolicy encodingPolicy = IRCIsonBatchEncodingPolicyMake(self.effectivePrimaryEncoding, self.effectiveFallbackEncoding);
 	NSError *error = nil;
 	IRCIsonRoundTransition *transition = [self.isonRoundCoordinator enqueueNicknames:nicknames
 														 kind:kind
@@ -14749,7 +14984,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	}
 
 	if (self.supportsMonitorTracking) {
-		IRCMonitorBatchEncodingPolicy encodingPolicy = IRCMonitorBatchEncodingPolicyMake(self.config.primaryEncoding, self.config.fallbackEncoding);
+		IRCMonitorBatchEncodingPolicy encodingPolicy = IRCMonitorBatchEncodingPolicyMake(self.effectivePrimaryEncoding, self.effectiveFallbackEncoding);
 		NSError *error = nil;
 		NSArray<IRCMonitorBatch *> *batches = IRCMonitorBatchesForNicknames(nicknames,
 																												 adding,
@@ -16371,6 +16606,738 @@ present_error:
 	NSParameterAssert(channel != nil);
 
 	return [self.reactionTracker trackedMessageIdentifiersInTarget:channel.name];
+}
+
+#pragma mark -
+#pragma mark IRCv3 Profile (draft/metadata-2)
+
+- (void)_ircv3StartMetadataSessionIfNeeded
+{
+	if (self.isLoggedIn == NO || [self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMetadata] == NO) {
+		return;
+	}
+
+	NSString *subscribeLine = IRCv3MetadataSubscribeCommandLine(IRCv3MetadataProfileKeys());
+
+	if (subscribeLine) {
+		[self sendLine:subscribeLine];
+	}
+
+	[self _ircv3PublishProfileMetadataIfNeeded];
+}
+
+- (void)_ircv3PublishProfileMetadataIfNeeded
+{
+	if (self.isLoggedIn == NO || [self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMetadata] == NO) {
+		return;
+	}
+
+	NSDictionary<NSString *, NSString *> *desired = (self.config.publishProfileMetadata ? self.config.profileMetadata : @{});
+
+	NSArray<NSString *> *lines = IRCv3MetadataSetCommandLines(desired, self.publishedProfileMetadata);
+
+	for (NSString *line in lines) {
+		[self sendLine:line];
+	}
+
+	self.publishedProfileMetadata = IRCv3SanitizedMetadataProfile(desired);
+}
+
+- (void)receiveMetadata:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	IRCv3MetadataEvent *event = [IRCv3MetadataEvent eventWithMetadataParameters:m.params];
+
+	if (event != nil) {
+		[self _applyIRCv3MetadataEvent:event];
+	}
+
+	[self postReceivedMessage:m];
+}
+
+- (void)_applyIRCv3MetadataEvent:(IRCv3MetadataEvent *)event
+{
+	NSParameterAssert(event != nil);
+
+	NSString *target = event.target;
+
+	/* Only user profiles are presented; channel metadata and our own echo are ignored. */
+	if ([target isEqualToString:@"*"] || [self stringIsChannelName:target] || [self nicknameIsMyself:target]) {
+		return;
+	}
+
+	if ([IRCv3MetadataProfileKeys() containsObject:event.key] == NO) {
+		return;
+	}
+
+	IRCUser *user = [self findUser:target];
+
+	if (user == nil) {
+		return;
+	}
+
+	NSString *value = (event.value ? IRCv3SanitizedMetadataValue(event.key, event.value) : nil);
+	NSString *currentValue = user.metadata[event.key];
+
+	if ((value == nil && currentValue == nil) || (value != nil && [value isEqualToString:currentValue])) {
+		return;
+	}
+
+	NSMutableDictionary<NSString *, NSString *> *metadata = [user.metadata mutableCopy];
+
+	if (value) {
+		metadata[event.key] = value;
+	} else {
+		[metadata removeObjectForKey:event.key];
+	}
+
+	[self modifyUser:user withBlock:^(IRCUserMutable *userMutable) {
+		userMutable.metadata = metadata;
+	}];
+
+	[self _ircv3ProfileDidChangeForNickname:user.nickname];
+}
+
+- (void)_scheduleIRCv3MetadataSyncForTarget:(nullable NSString *)target retryAfter:(nullable NSString *)retryAfter
+{
+	if (target.length == 0 || [target hasPrefix:@":"]) {
+		return;
+	}
+
+	NSInteger delay = retryAfter.integerValue;
+
+	if (delay <= 0) {
+		delay = 5;
+	}
+
+	delay = MIN(delay, (NSInteger)60);
+
+	__weak IRCClient *weakSelf = self;
+
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		IRCClient *strongSelf = weakSelf;
+
+		if (strongSelf == nil || strongSelf.isLoggedIn == NO ||
+			[strongSelf isCapabilityEnabled:ClientIRCv3SupportedCapabilityMetadata] == NO)
+		{
+			return;
+		}
+
+		[strongSelf sendLine:[NSString stringWithFormat:@"METADATA %@ SYNC", target]];
+	});
+}
+
+- (nullable NSString *)_ircv3LocalNickname
+{
+	/* While disconnected, history lines still carry the configured nickname. */
+	return (self.userNickname.length > 0 ? self.userNickname : self.config.nickname);
+}
+
+- (BOOL)_ircv3NicknameIsLocalUser:(NSString *)nickname
+{
+	if ([self nicknameIsMyself:nickname]) {
+		return YES;
+	}
+
+	NSString *localNickname = [self _ircv3LocalNickname];
+
+	return (localNickname.length > 0 && [nickname isEqualToStringIgnoringCase:localNickname]);
+}
+
+- (NSDictionary<NSString *, NSString *> *)_ircv3LocalProfileMetadata
+{
+	/* Our own profile is shown from the saved settings, whether or not the
+	 server supports draft/metadata-2, unless publishing is turned off. */
+	if (self.config.publishProfileMetadata == NO) {
+		return @{};
+	}
+
+	return (self.config.profileMetadata ?: @{});
+}
+
+- (nullable NSDictionary<NSString *, NSString *> *)_ircv3MetadataForNickname:(NSString *)nickname isLocalUser:(BOOL)isLocalUser
+{
+	if (isLocalUser) {
+		return [self _ircv3LocalProfileMetadata];
+	}
+
+	return [self findUser:nickname].metadata;
+}
+
+- (NSDictionary<NSString *, NSString *> *)ircv3ProfileMetadataForNickname:(NSString *)nickname
+{
+	NSParameterAssert(nickname != nil);
+
+	BOOL isLocalUser = [self _ircv3NicknameIsLocalUser:nickname];
+
+	return ([self _ircv3MetadataForNickname:nickname isLocalUser:isLocalUser] ?: @{});
+}
+
+- (BOOL)ircv3NicknameIsLocalUser:(NSString *)nickname
+{
+	NSParameterAssert(nickname != nil);
+
+	return [self _ircv3NicknameIsLocalUser:nickname];
+}
+
+- (void)_ircv3LocalProfileDidChange
+{
+	NSString *localNickname = [self _ircv3LocalNickname];
+
+	if (localNickname.length == 0) {
+		return;
+	}
+
+	for (IRCChannel *channel in self.channelList) {
+		if (channel.isUtility || (channel.isChannel == NO && channel.isPrivateMessage == NO)) {
+			continue;
+		}
+
+		[self _ircv3PushProfileForNickname:localNickname toChannel:channel isLocalUser:YES];
+	}
+}
+
+- (NSDictionary<NSString *, id> *)_ircv3ProfilePayloadForNickname:(NSString *)nickname
+														 metadata:(nullable NSDictionary<NSString *, NSString *> *)metadata
+														inChannel:(IRCChannel *)channel
+													  isLocalUser:(BOOL)isLocalUser
+{
+	NSMutableDictionary<NSString *, id> *payload = [NSMutableDictionary dictionary];
+
+	payload[@"nickname"] = nickname;
+
+	NSString *displayName = ([TPCPreferences ircv3UseDisplayNames] ? metadata[IRCv3MetadataKeyDisplayName] : nil);
+
+	payload[@"displayName"] = (displayName ?: [NSNull null]);
+
+	NSString *color = ([TPCPreferences ircv3UseChosenNicknameColors] ? IRCv3NormalizedMetadataColor(metadata[IRCv3MetadataKeyColor]) : nil);
+
+	payload[@"color"] = (color ?: [NSNull null]);
+
+	NSString *avatarURL = metadata[IRCv3MetadataKeyAvatar];
+	NSString *avatarDataURI = nil;
+
+	IRCv3AvatarDisplayPolicy policy = (IRCv3AvatarDisplayPolicy)[TPCPreferences ircv3AvatarDisplayPolicy];
+
+	if (avatarURL.length > 0 && IRCv3ShouldDisplayAvatar(policy, channel.isPrivateMessage, isLocalUser)) {
+		IRCv3AvatarCache *avatarCache = [IRCv3AvatarCache sharedCache];
+
+		avatarDataURI = [avatarCache cachedDataURIForURLString:avatarURL];
+
+		if (avatarDataURI == nil) {
+			__weak IRCClient *weakSelf = self;
+
+			[avatarCache fetchDataURIForURLString:avatarURL completion:^(NSString *dataURI) {
+				if (dataURI) {
+					[weakSelf _ircv3ProfileDidChangeForNickname:nickname];
+				}
+			}];
+		}
+	}
+
+	payload[@"avatar"] = (avatarDataURI ?: [NSNull null]);
+
+	return [payload copy];
+}
+
+- (void)_ircv3PushProfileForNickname:(NSString *)nickname toChannel:(IRCChannel *)channel isLocalUser:(BOOL)isLocalUser
+{
+	NSDictionary<NSString *, NSString *> *metadata = [self _ircv3MetadataForNickname:nickname isLocalUser:isLocalUser];
+
+	NSDictionary<NSString *, id> *payload = [self _ircv3ProfilePayloadForNickname:nickname
+																		 metadata:metadata
+																		inChannel:channel
+																	  isLocalUser:isLocalUser];
+
+	[channel.viewController updateIRCv3Profile:payload];
+}
+
+- (void)_ircv3ProfileDidChangeForNickname:(NSString *)nickname
+{
+	NSParameterAssert(nickname != nil);
+
+	if ([self _ircv3NicknameIsLocalUser:nickname]) {
+		[self _ircv3LocalProfileDidChange];
+
+		return;
+	}
+
+	for (IRCChannel *channel in self.channelList) {
+		if (channel.isUtility) {
+			continue;
+		}
+
+		BOOL relevant = NO;
+
+		if (channel.isChannel) {
+			relevant = ([channel findMember:nickname] != nil);
+		} else if (channel.isPrivateMessage) {
+			relevant = [channel.name isEqualToStringIgnoringCase:nickname];
+		}
+
+		if (relevant) {
+			[self _ircv3PushProfileForNickname:nickname toChannel:channel isLocalUser:NO];
+		}
+	}
+}
+
+- (void)syncIRCv3ProfilesForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (channel.isUtility || (channel.isChannel == NO && channel.isPrivateMessage == NO)) {
+		return;
+	}
+
+	NSString *localNickname = [self _ircv3LocalNickname];
+
+	if (localNickname.length > 0 && [self _ircv3LocalProfileMetadata].count > 0) {
+		[self _ircv3PushProfileForNickname:localNickname toChannel:channel isLocalUser:YES];
+	}
+
+	NSMutableOrderedSet<NSString *> *nicknames = [NSMutableOrderedSet orderedSet];
+
+	if (channel.isPrivateMessage) {
+		if ([self findUser:channel.name].metadata.count > 0) {
+			[nicknames addObject:channel.name];
+		}
+	} else {
+		for (IRCChannelUser *member in channel.memberList) {
+			if (member.user.metadata.count > 0) {
+				[nicknames addObject:member.user.nickname];
+			}
+		}
+	}
+
+	for (NSString *nickname in nicknames) {
+		if ([self _ircv3NicknameIsLocalUser:nickname]) {
+			continue;
+		}
+
+		[self _ircv3PushProfileForNickname:nickname toChannel:channel isLocalUser:NO];
+	}
+}
+
+#pragma mark -
+#pragma mark IRCv3 Message Redaction (draft/message-redaction)
+
+- (BOOL)supportsIRCv3MessageRedactionForChannel:(nullable IRCChannel *)channel
+{
+	return ([self supportsIRCv3RepliesAndReactionsForChannel:channel] &&
+			[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageRedaction]);
+}
+
+- (BOOL)redactMessageIdentifier:(NSString *)messageIdentifier
+					  inChannel:(IRCChannel *)channel
+						 reason:(nullable NSString *)reason
+{
+	NSParameterAssert(messageIdentifier != nil);
+	NSParameterAssert(channel != nil);
+
+	if ([self supportsIRCv3MessageRedactionForChannel:channel] == NO) {
+		return NO;
+	}
+
+	NSString *line = IRCv3RedactCommandLine(channel.name, messageIdentifier, reason);
+
+	if (line == nil) {
+		return NO;
+	}
+
+	/* The server confirms with REDACT (or rejects with FAIL REDACT);
+	 the view only changes once it confirms. */
+	[self sendLine:line];
+
+	return YES;
+}
+
+- (void)receiveRedact:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	IRCv3RedactEvent *event = [IRCv3RedactEvent eventWithParameters:m.params];
+
+	if (event != nil) {
+		NSString *sender = m.senderNickname;
+		NSString *targetName = event.target;
+
+		/* In a private conversation the target is our own nickname. */
+		if ([self nicknameIsMyself:targetName] && sender.length > 0) {
+			targetName = sender;
+		}
+
+		IRCChannel *channel = [self findChannel:targetName];
+
+		if (channel != nil) {
+			BOOL recorded = [self.redactionTracker recordRedactionOfMessageIdentifier:event.messageIdentifier
+																			 inTarget:channel.name
+																		   redactedBy:sender
+																			   reason:event.reason];
+
+			if (recorded) {
+				[channel.viewController markIRCv3MessageRedacted:event.messageIdentifier
+													  redactedBy:sender
+														  reason:event.reason];
+			}
+		}
+	}
+
+	[self postReceivedMessage:m];
+}
+
+- (void)syncIRCv3RedactionsForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	for (NSDictionary<NSString *, NSString *> *entry in [self.redactionTracker redactionsInTarget:channel.name]) {
+		NSString *messageIdentifier = entry[@"msgid"];
+
+		if (messageIdentifier.length == 0) {
+			continue;
+		}
+
+		[channel.viewController markIRCv3MessageRedacted:messageIdentifier
+											  redactedBy:entry[@"by"]
+												  reason:entry[@"reason"]];
+	}
+}
+
+#pragma mark -
+#pragma mark IRCv3 Channel Rename (draft/channel-rename)
+
+- (void)receiveRename:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	IRCv3RenameEvent *event = [IRCv3RenameEvent eventWithParameters:m.params];
+
+	IRCChannel *channel = (event ? [self findChannel:event.oldChannelName] : nil);
+
+	if (event == nil || channel == nil || channel.isChannel == NO) {
+		[self postReceivedMessage:m];
+
+		return;
+	}
+
+	IRCChannel *existingChannel = [self findChannel:event.channelName];
+
+	if (existingChannel != nil && existingChannel != channel) {
+		[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"%@ was renamed to %@, but a window named %@ is already open."),
+									 event.oldChannelName, event.channelName, event.channelName]
+						  inChannel:channel];
+
+		[self postReceivedMessage:m];
+
+		return;
+	}
+
+	NSString *oldChannelName = channel.name;
+
+	[channel renameChannelTo:event.channelName];
+
+	[self.redactionTracker renameTarget:oldChannelName to:event.channelName];
+	[self.ownMessageTracker clearTarget:oldChannelName];
+
+	[self updateStoredChannelList];
+
+	[mainWindow() reloadTreeItem:channel];
+
+	[mainWindow() updateTitleFor:channel];
+
+	[menuController() populateNavigationChannelList];
+
+	NSString *renamedBy = (m.senderNickname.length > 0 ? m.senderNickname : TXLocalizationNotNeeded(@"the server"));
+
+	NSString *notice = nil;
+
+	if (event.reason.length > 0) {
+		notice = [NSString stringWithFormat:TXLocalizationNotNeeded(@"%@ is now %@. Renamed by %@: \u201C%@\u201D. History and settings were kept."),
+				  oldChannelName, event.channelName, renamedBy, event.reason];
+	} else {
+		notice = [NSString stringWithFormat:TXLocalizationNotNeeded(@"%@ is now %@. Renamed by %@. History and settings were kept."),
+				  oldChannelName, event.channelName, renamedBy];
+	}
+
+	[self printDebugInformation:notice inChannel:channel];
+
+	[self postReceivedMessage:m];
+}
+
+#pragma mark -
+#pragma mark IRCv3 Pre-Away (draft/pre-away)
+
+- (void)_ircv3RestoreAwayStatusAfterRegistrationIfNeeded
+{
+	NSString *comment = self.awayCommentToRestore;
+
+	BOOL alreadySent = self.awayRestoreSentBeforeRegistration;
+
+	self.awayCommentToRestore = nil;
+	self.awayRestoreSentBeforeRegistration = NO;
+
+	if (comment.length == 0) {
+		return;
+	}
+
+	if (alreadySent == NO) {
+		[self sendLine:[NSString stringWithFormat:@"AWAY :%@", comment]];
+	}
+
+	self.lastAwayComment = comment;
+}
+
+#pragma mark -
+#pragma mark IRCv3 Account Registration (draft/account-registration)
+
+- (nullable NSString *)_ircv3AccountRegistrationCapabilityName
+{
+	if ([self isCapabilityAdvertised:@"draft/account-registration"]) {
+		return @"draft/account-registration";
+	}
+
+	if ([self isCapabilityAdvertised:@"account-registration"]) {
+		return @"account-registration";
+	}
+
+	return nil;
+}
+
+- (BOOL)supportsIRCv3AccountRegistration
+{
+	return (self.isLoggedIn && [self _ircv3AccountRegistrationCapabilityName] != nil);
+}
+
+- (void)_ircv3RunAlert:(NSAlert *)alert completion:(void (^ _Nullable)(NSModalResponse response))completion
+{
+	NSParameterAssert(alert != nil);
+
+	NSWindow *hostWindow = mainWindow();
+
+	/* Another sheet (for example Server Properties) may already be attached. */
+	if (hostWindow != nil && hostWindow.isVisible && hostWindow.attachedSheet == nil) {
+		[alert beginSheetModalForWindow:hostWindow completionHandler:completion];
+
+		return;
+	}
+
+	NSModalResponse response = [alert runModal];
+
+	if (completion) {
+		completion(response);
+	}
+}
+
+- (void)_presentIRCv3AccountRegistrationAlertWithTitle:(NSString *)title body:(nullable NSString *)body
+{
+	NSParameterAssert(title != nil);
+
+	NSAlert *alert = [NSAlert new];
+
+	alert.messageText = title;
+	alert.informativeText = (body ?: @"");
+
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"OK")];
+
+	[self _ircv3RunAlert:alert completion:nil];
+}
+
+- (NSTextField *)_ircv3RegistrationLabel:(NSString *)text
+{
+	NSTextField *label = [NSTextField labelWithString:text];
+
+	label.alignment = NSTextAlignmentRight;
+
+	return label;
+}
+
+- (void)presentIRCv3AccountRegistrationPrompt
+{
+	NSString *capabilityName = [self _ircv3AccountRegistrationCapabilityName];
+
+	if (self.isLoggedIn == NO || capabilityName == nil) {
+		[self _presentIRCv3AccountRegistrationAlertWithTitle:TXLocalizationNotNeeded(@"Account registration is not available")
+														 body:TXLocalizationNotNeeded(@"Connect to this server first. Registration needs a server that supports IRCv3 account registration (draft/account-registration).")];
+
+		return;
+	}
+
+	IRCv3AccountRegistrationCapability *capability =
+	[IRCv3AccountRegistrationCapability capabilityWithValue:[self capabilityValueForName:capabilityName]];
+
+	NSTextField *accountField = [NSTextField textFieldWithString:(self.userNickname ?: @"")];
+	accountField.enabled = capability.customAccountName;
+
+	NSTextField *emailField = [NSTextField textFieldWithString:@""];
+	emailField.placeholderString = (capability.emailRequired
+									? TXLocalizationNotNeeded(@"Required by this server")
+									: TXLocalizationNotNeeded(@"Optional"));
+
+	NSSecureTextField *passwordField = [NSSecureTextField new];
+	NSSecureTextField *confirmField = [NSSecureTextField new];
+
+	NSGridView *grid = [NSGridView gridViewWithViews:@[
+		@[[self _ircv3RegistrationLabel:TXLocalizationNotNeeded(@"Account name:")], accountField],
+		@[[self _ircv3RegistrationLabel:TXLocalizationNotNeeded(@"Email:")], emailField],
+		@[[self _ircv3RegistrationLabel:TXLocalizationNotNeeded(@"Password:")], passwordField],
+		@[[self _ircv3RegistrationLabel:TXLocalizationNotNeeded(@"Confirm:")], confirmField]
+	]];
+
+	grid.rowSpacing = 8.0;
+	grid.columnSpacing = 8.0;
+	[grid columnAtIndex:1].width = 220.0;
+	grid.frame = NSMakeRect(0.0, 0.0, 330.0, 124.0);
+
+	NSAlert *alert = [NSAlert new];
+
+	alert.messageText = [NSString stringWithFormat:TXLocalizationNotNeeded(@"Register an account on %@"), self.networkNameAlt];
+	alert.informativeText = TXLocalizationNotNeeded(@"The server registers the account directly. The password is saved to your Keychain and used to log in on every connect.");
+	alert.accessoryView = grid;
+
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Create Account")];
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Cancel")];
+
+	alert.window.initialFirstResponder = (capability.customAccountName ? accountField : emailField);
+
+	void (^handleResponse)(NSModalResponse) = ^(NSModalResponse response) {
+		if (response != NSAlertFirstButtonReturn) {
+			return;
+		}
+
+		NSString *email = [emailField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		NSString *password = passwordField.stringValue;
+
+		NSString *errorText = nil;
+
+		if (password.length == 0) {
+			errorText = TXLocalizationNotNeeded(@"Enter a password.");
+		} else if ([password isEqualToString:confirmField.stringValue] == NO) {
+			errorText = TXLocalizationNotNeeded(@"The passwords do not match.");
+		} else if (capability.emailRequired && email.length == 0) {
+			errorText = TXLocalizationNotNeeded(@"This server requires an email address.");
+		}
+
+		NSString *accountName = (capability.customAccountName
+								 ? [accountField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+								 : @"*");
+
+		NSString *line = nil;
+
+		if (errorText == nil) {
+			line = IRCv3RegisterCommandLine(accountName, email, password);
+
+			if (line == nil) {
+				errorText = TXLocalizationNotNeeded(@"Check the account name and email address: they cannot contain spaces.");
+			}
+		}
+
+		if (errorText != nil) {
+			XRPerformBlockAsynchronouslyOnMainQueue(^{
+				[self _presentIRCv3AccountRegistrationAlertWithTitle:TXLocalizationNotNeeded(@"Account not registered") body:errorText];
+			});
+
+			return;
+		}
+
+		self.pendingRegistrationAccountName = ([accountName isEqualToString:@"*"] ? (self.userNickname ?: accountName) : accountName);
+		self.pendingRegistrationPassword = password;
+
+		[self sendLine:line];
+	};
+
+	[self _ircv3RunAlert:alert completion:handleResponse];
+}
+
+- (void)_promptIRCv3AccountVerificationForAccount:(NSString *)accountName message:(nullable NSString *)message
+{
+	NSParameterAssert(accountName != nil);
+
+	NSTextField *codeField = [[NSTextField alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 24.0)];
+
+	NSAlert *alert = [NSAlert new];
+
+	alert.messageText = TXLocalizationNotNeeded(@"Verify your account");
+	alert.informativeText = (message.length > 0 ? message : TXLocalizationNotNeeded(@"Enter the verification code the server sent you."));
+	alert.accessoryView = codeField;
+
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Verify")];
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Cancel")];
+
+	alert.window.initialFirstResponder = codeField;
+
+	void (^handleResponse)(NSModalResponse) = ^(NSModalResponse response) {
+		if (response != NSAlertFirstButtonReturn) {
+			self.pendingRegistrationAccountName = nil;
+			self.pendingRegistrationPassword = nil;
+
+			return;
+		}
+
+		NSString *line = IRCv3VerifyCommandLine(accountName, codeField.stringValue);
+
+		if (line == nil) {
+			XRPerformBlockAsynchronouslyOnMainQueue(^{
+				[self _promptIRCv3AccountVerificationForAccount:accountName message:TXLocalizationNotNeeded(@"That code is not valid. Enter the code exactly as you received it.")];
+			});
+
+			return;
+		}
+
+		[self sendLine:line];
+	};
+
+	[self _ircv3RunAlert:alert completion:handleResponse];
+}
+
+- (void)receiveAccountRegistrationReply:(IRCMessage *)m
+{
+	NSParameterAssert(m != nil);
+
+	IRCv3AccountRegistrationReply *reply = [IRCv3AccountRegistrationReply replyWithCommand:m.command parameters:m.params];
+
+	if (reply != nil) {
+		if (reply.message.length > 0) {
+			[self printDebugInformationToConsole:reply.message asCommand:m.command];
+		}
+
+		switch (reply.kind) {
+			case IRCv3AccountRegistrationReplyKindRegistered:
+			case IRCv3AccountRegistrationReplyKindVerified:
+			{
+				NSString *password = self.pendingRegistrationPassword;
+
+				self.pendingRegistrationAccountName = nil;
+				self.pendingRegistrationPassword = nil;
+
+				if (password.length > 0) {
+					IRCClientConfigMutable *mutableConfig = [self.config mutableCopy];
+
+					mutableConfig.nicknamePassword = password;
+
+					[self _updateConfig:mutableConfig
+						updateSelection:NO
+				   notificationUserInfo:@{ @"ircv3AccountRegistration" : @YES }];
+				}
+
+				[self _presentIRCv3AccountRegistrationAlertWithTitle:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Account \u201C%@\u201D is registered"), reply.accountName]
+																 body:TXLocalizationNotNeeded(@"The password was saved to your Keychain. Textual Silicon will log in with it from the next connection.")];
+
+				break;
+			}
+			case IRCv3AccountRegistrationReplyKindVerificationRequired:
+			{
+				[self _promptIRCv3AccountVerificationForAccount:reply.accountName message:reply.message];
+
+				break;
+			}
+			case IRCv3AccountRegistrationReplyKindUnknown:
+			{
+				break;
+			}
+		}
+	}
+
+	[self postReceivedMessage:m];
 }
 
 @end

@@ -47,6 +47,9 @@
 #import "TVCMemberListPrivate.h"
 #import "TVCMemberListUserInfoPopoverPrivate.h"
 #import "TVCMemberListCellPrivate.h"
+#import "IRCClientPrivate.h"
+#import "IRCUserPrivate.h"
+#import "IRCv3Core.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -442,6 +445,68 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 #pragma mark -
+#pragma mark IRCv3 Profile (draft/metadata-2)
+
+static NSImage * _Nullable TVCMemberListCellImageFromDataURI(NSString * _Nullable dataURI)
+{
+	NSRange marker = [dataURI rangeOfString:@"base64,"];
+
+	if (marker.location == NSNotFound) {
+		return nil;
+	}
+
+	NSData *imageData = [[NSData alloc] initWithBase64EncodedString:[dataURI substringFromIndex:NSMaxRange(marker)] options:0];
+
+	return (imageData ? [[NSImage alloc] initWithData:imageData] : nil);
+}
+
+- (void)populateIRCv3ProfileInPopover:(TVCMemberListUserInfoPopover *)userInfoPopover
+{
+	IRCUser *user = self.cellItem.user;
+
+	IRCClient *client = user.client;
+
+	NSString *nickname = user.nickname;
+
+	NSDictionary<NSString *, NSString *> *metadata = (client ? [client ircv3ProfileMetadataForNickname:nickname] : user.metadata);
+
+	BOOL isLocalUser = (client != nil && [client ircv3NicknameIsLocalUser:nickname]);
+
+	NSString *displayName = ([TPCPreferences ircv3UseDisplayNames] ? metadata[IRCv3MetadataKeyDisplayName] : nil);
+
+	NSString *avatarURL = metadata[IRCv3MetadataKeyAvatar];
+
+	NSImage *avatar = nil;
+
+	IRCv3AvatarDisplayPolicy policy = (IRCv3AvatarDisplayPolicy)[TPCPreferences ircv3AvatarDisplayPolicy];
+
+	/* The member list belongs to a channel, never to a private conversation. */
+	if (avatarURL.length > 0 && IRCv3ShouldDisplayAvatar(policy, NO, isLocalUser)) {
+		IRCv3AvatarCache *avatarCache = [IRCv3AvatarCache sharedCache];
+
+		avatar = TVCMemberListCellImageFromDataURI([avatarCache cachedDataURIForURLString:avatarURL]);
+
+		if (avatar == nil) {
+			__weak TVCMemberListUserInfoPopover *weakPopover = userInfoPopover;
+
+			[avatarCache fetchDataURIForURLString:avatarURL completion:^(NSString *dataURI) {
+				NSImage *fetchedAvatar = TVCMemberListCellImageFromDataURI(dataURI);
+
+				if (fetchedAvatar) {
+					[weakPopover setIRCv3Avatar:fetchedAvatar forNickname:nickname];
+				}
+			}];
+		}
+	}
+
+	[userInfoPopover setIRCv3Avatar:avatar
+						displayName:displayName
+							 status:metadata[IRCv3MetadataKeyStatus]
+						   homepage:metadata[IRCv3MetadataKeyHomepage]
+						accountName:user.accountName];
+}
+
+#pragma mark -
 #pragma mark Expansion Frame
 
 - (void)drawWithExpansionFrame
@@ -541,6 +606,10 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 
 	userInfoPopover.privilegesField.stringValue = userPrivileges;
+
+	/* =============================================== */
+
+	[self populateIRCv3ProfileInPopover:userInfoPopover];
 
 	/* =============================================== */
 

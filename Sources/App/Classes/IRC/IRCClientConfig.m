@@ -98,6 +98,8 @@ NS_ASSUME_NONNULL_BEGIN
 	defaults[@"performPongTimer"] = @(YES);
 	defaults[@"prefersSecuredConnection"] = @(NO);
 	defaults[@"primaryEncoding"] = @(TXDefaultPrimaryStringEncoding);
+	defaults[@"profileMetadata"] = @{};
+	defaults[@"publishProfileMetadata"] = @(YES);
 	defaults[@"proxyPort"] = @(IRCConnectionDefaultProxyPort);
 	defaults[@"proxyType"] = @(IRCConnectionProxyTypeAutomatic);
 	defaults[@"saslAuthenticationDisableExternalMechanism"] = @(NO);
@@ -107,6 +109,7 @@ NS_ASSUME_NONNULL_BEGIN
 	defaults[@"setInvisibleModeOnConnect"] = @(NO);
 	defaults[@"sidebarItemExpanded"] = @(YES);
 	defaults[@"sleepModeLeavingComment"] = TXTLS(@"BasicLanguage[qi7-5y]");
+	defaults[@"stayAwayOnReconnect"] = @(NO);
 	defaults[@"validateServerCertificateChain"] = @(YES);
 	defaults[@"zncIgnoreConfiguredAutojoin"] = @(NO);
 	defaults[@"zncIgnorePlaybackNotifications"] = @(YES);
@@ -136,6 +139,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 	SetVariableIfNil(self->_alternateNicknames, @[])
 	SetVariableIfNil(self->_disabledCapabilities, @[])
+	SetVariableIfNil(self->_profileMetadata, @{})
 
 	SetVariableIfNil(self->_loginCommands, @[])
 
@@ -301,6 +305,14 @@ NS_ASSUME_NONNULL_BEGIN
 		self->_disabledCapabilities = IRCv3NormalizedDisabledCapabilities(self->_disabledCapabilities);
 	}
 	[defaultsMutable assignArrayTo:&self->_loginCommands forKey:@"onConnectCommands"];
+
+	[defaultsMutable assignDictionaryTo:&self->_profileMetadata forKey:@"profileMetadata"];
+	if (self->_profileMetadata != nil) {
+		self->_profileMetadata = IRCv3SanitizedMetadataProfile(self->_profileMetadata);
+	}
+
+	[defaultsMutable assignBoolTo:&self->_publishProfileMetadata forKey:@"publishProfileMetadata"];
+	[defaultsMutable assignBoolTo:&self->_stayAwayOnReconnect forKey:@"stayAwayOnReconnect"];
 
 	[defaultsMutable assignBoolTo:&self->_autoConnect forKey:@"autoConnect"];
 	[defaultsMutable assignBoolTo:&self->_autoReconnect forKey:@"autoReconnect"];
@@ -703,6 +715,7 @@ TEXTUAL_IGNORE_DEPRECATION_END
 	[dic maybeSetObject:self.connectionName forKey:@"connectionName"];
 	[dic maybeSetObject:self.disabledCapabilities forKey:@"disabledCapabilities"];
 	[dic maybeSetObject:self.loginCommands forKey:@"onConnectCommands"];
+	[dic maybeSetObject:self.profileMetadata forKey:@"profileMetadata"];
 	[dic maybeSetObject:self.nickname forKey:@"nickname"];
 	[dic maybeSetObject:self.normalLeavingComment forKey:@"normalLeavingComment"];
 	[dic maybeSetObject:self.proxyAddress forKey:@"proxyAddress"];
@@ -726,6 +739,8 @@ TEXTUAL_IGNORE_DEPRECATION_END
 	[dic setBool:self.sendWhoCommandRequestsToChannels forKey:@"sendWhoCommandRequestsToChannels"];
 	[dic setBool:self.setInvisibleModeOnConnect forKey:@"setInvisibleModeOnConnect"];
 	[dic setBool:self.validateServerCertificateChain forKey:@"validateServerCertificateChain"];
+	[dic setBool:self.publishProfileMetadata forKey:@"publishProfileMetadata"];
+	[dic setBool:self.stayAwayOnReconnect forKey:@"stayAwayOnReconnect"];
 	[dic setBool:self.zncIgnoreConfiguredAutojoin forKey:@"zncIgnoreConfiguredAutojoin"];
 	[dic setBool:self.zncIgnorePlaybackNotifications forKey:@"zncIgnorePlaybackNotifications"];
 	[dic setBool:self.zncIgnoreUserNotifications forKey:@"zncIgnoreUserNotifications"];
@@ -1013,6 +1028,9 @@ TEXTUAL_IGNORE_DEPRECATION_END
 @dynamic connectionName;
 @dynamic connectionPrefersIPv4;
 @dynamic disabledCapabilities;
+@dynamic profileMetadata;
+@dynamic publishProfileMetadata;
+@dynamic stayAwayOnReconnect;
 @dynamic fallbackEncoding;
 @dynamic floodControlDelayTimerInterval;
 @dynamic floodControlMaximumMessages;
@@ -1249,6 +1267,31 @@ TEXTUAL_IGNORE_DEPRECATION_END
 
 	if (self->_alternateNicknames != alternateNicknames) {
 		self->_alternateNicknames = [alternateNicknames copy];
+	}
+}
+
+- (void)setProfileMetadata:(NSDictionary<NSString *, NSString *> *)profileMetadata
+{
+	NSParameterAssert(profileMetadata != nil);
+
+	NSDictionary<NSString *, NSString *> *sanitized = IRCv3SanitizedMetadataProfile(profileMetadata);
+
+	if ([self->_profileMetadata isEqualToDictionary:sanitized] == NO) {
+		self->_profileMetadata = sanitized;
+	}
+}
+
+- (void)setPublishProfileMetadata:(BOOL)publishProfileMetadata
+{
+	if (self->_publishProfileMetadata != publishProfileMetadata) {
+		self->_publishProfileMetadata = publishProfileMetadata;
+	}
+}
+
+- (void)setStayAwayOnReconnect:(BOOL)stayAwayOnReconnect
+{
+	if (self->_stayAwayOnReconnect != stayAwayOnReconnect) {
+		self->_stayAwayOnReconnect = stayAwayOnReconnect;
 	}
 }
 

@@ -62,6 +62,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) BOOL isAway;
 @property (readonly) BOOL isIRCop;
 @property (readonly) BOOL isBot; // YES if identified as bot via IRCv3 @bot, BOT= ISUPPORT/WHO, or WHOIS 335
+@property (readonly, copy) NSDictionary<NSString *, NSString *> *metadata; // IRCv3 draft/metadata-2 profile (sanitized), empty when unknown
 
 @property (readonly, copy) NSString *banMask;
 
@@ -93,6 +94,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign, readwrite) BOOL isAway;
 @property (nonatomic, assign, readwrite) BOOL isIRCop;
 @property (nonatomic, assign, readwrite) BOOL isBot;
+@property (nonatomic, copy, readwrite) NSDictionary<NSString *, NSString *> *metadata;
 
 - (instancetype)initWithClient:(IRCClient *)client;
 @end

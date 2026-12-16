@@ -80,6 +80,12 @@
 	<true/>
 	<key>SendTypingIndicators</key>
 	<false/>
+	<key>Silicon IRCv3 -&gt; Avatar Display Policy</key>
+	<integer>1</integer>
+	<key>Silicon IRCv3 -&gt; Use Display Names</key>
+	<true/>
+	<key>Silicon IRCv3 -&gt; Use Chosen Nickname Colors</key>
+	<true/>
 	<key>Silicon Conversation Enhancements</key>
 	<true/>
 	<key>DisplayUserListNoModeSymbol</key>

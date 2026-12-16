@@ -1052,6 +1052,42 @@
 			"}",
 			".silicon-unsent-resend-btn:hover {",
 			"  opacity: 0.82;",
+			"}",
+			/* IRCv3 draft/metadata-2 avatars (data: URIs only, provided by the app) */
+			".silicon-avatar {",
+			"  display: inline-block;",
+			"  width: 1.35em;",
+			"  height: 1.35em;",
+			"  border-radius: 50%;",
+			"  object-fit: cover;",
+			"  vertical-align: middle;",
+			"  margin-right: 0.35em;",
+			"  box-shadow: 0 0 0 1px rgba(127, 127, 127, 0.25);",
+			"}",
+			"div.line[data-grouped=\"true\"] .silicon-avatar {",
+			"  visibility: hidden;",
+			"}",
+			/* IRCv3 draft/message-redaction */
+			".silicon-redacted {",
+			"  font-style: italic;",
+			"  opacity: 0.75;",
+			"}",
+			"div.line[data-silicon-redacted=\"1\"] .silicon-hover-anchor,",
+			"div.line[data-silicon-redacted=\"1\"] .silicon-reactions {",
+			"  display: none !important;",
+			"}",
+			".silicon-hover-btn.silicon-delete-btn,",
+			".silicon-hover-sep.silicon-delete-sep {",
+			"  display: none;",
+			"}",
+			".silicon-hover-btn.silicon-delete-btn {",
+			"  color: #d2493f;",
+			"}",
+			"body[data-silicon-redact=\"1\"] div.line[data-member-type=\"myself\"] .silicon-hover-btn.silicon-delete-btn {",
+			"  display: inline-flex;",
+			"}",
+			"body[data-silicon-redact=\"1\"] div.line[data-member-type=\"myself\"] .silicon-hover-sep.silicon-delete-sep {",
+			"  display: inline-block;",
 			"}"
 		].join("\n");
 
@@ -1061,6 +1097,15 @@
 		var openPickerLine = null;
 		var focusedLine = null;
 		var kbEmojiIndex = -1;
+
+		/* IRCv3 profiles (draft/metadata-2) and redactions (draft/message-redaction) */
+		var redactionEnabled = false;
+		var profilesByNick = Object.create(null);
+		var redactionsByMsgId = Object.create(null);
+		var redactionOrder = [];
+		var MAX_CACHED_REDACTIONS = 500;
+		var SAFE_PROFILE_COLOR = /^#[0-9a-f]{6}$/;
+		var SAFE_AVATAR_DATA_URI = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/;
 
 		function postToNative(handlerName, payload) {
 			try {
@@ -1489,6 +1534,31 @@
 
 			bar.appendChild(reactBtn);
 			bar.appendChild(popover);
+
+			/* IRCv3 draft/message-redaction: only shown on our own messages (CSS) */
+			var deleteSep = document.createElement("span");
+			deleteSep.className = "silicon-hover-sep silicon-delete-sep";
+			bar.appendChild(deleteSep);
+
+			var deleteBtn = document.createElement("button");
+			deleteBtn.type = "button";
+			deleteBtn.className = "silicon-hover-btn silicon-delete-btn";
+			deleteBtn.setAttribute("title", "Delete this message for everyone\u2026");
+			deleteBtn.appendChild(document.createTextNode("Delete"));
+			deleteBtn.addEventListener("click", function (ev) {
+				ev.stopPropagation();
+				clearKeyboardFocus(true, false);
+
+				if (redactionEnabled !== true) {
+					return;
+				}
+
+				var deleteMeta = extractLineMetadata(lineElement);
+
+				postToNative("redactMessage", [msgId, deleteMeta ? deleteMeta.preview : ""]);
+			});
+			bar.appendChild(deleteBtn);
+
 			anchor.appendChild(bar);
 
 			var body = getMessageBodyContainer(lineElement);
@@ -1578,6 +1648,189 @@
 			postToNative("resendUnsentMessage", [token]);
 		}
 
+		function lineSenderElement(lineElement) {
+			if (lineElement == null || lineElement.querySelector == null) {
+				return null;
+			}
+
+			return lineElement.querySelector(".sender[data-nickname]");
+		}
+
+		function rememberOriginal(element, attributeName, value) {
+			if (!element.hasAttribute(attributeName)) {
+				element.setAttribute(attributeName, value);
+			}
+
+			return element.getAttribute(attributeName);
+		}
+
+		function decorateSender(lineElement) {
+			var sender = lineSenderElement(lineElement);
+
+			if (sender == null) {
+				return;
+			}
+
+			var nickname = sender.getAttribute("data-nickname") || "";
+			var profile = profilesByNick[nickname.toLowerCase()] || null;
+			var displayName = (profile && typeof profile.displayName === "string" && profile.displayName.length > 0) ? profile.displayName : null;
+
+			/* Display name (text only; never HTML) */
+			var chatNick = sender.querySelector(".chatNickname");
+
+			if (chatNick) {
+				var originalChat = rememberOriginal(chatNick, "data-silicon-original", chatNick.textContent);
+				chatNick.textContent = displayName || originalChat;
+			}
+
+			var classicNick = sender.querySelector(".classicNickname");
+
+			if (classicNick) {
+				var originalClassic = rememberOriginal(classicNick, "data-silicon-original", classicNick.textContent);
+
+				if (displayName && nickname.length > 0 && originalClassic.indexOf(nickname) >= 0) {
+					classicNick.textContent = originalClassic.replace(nickname, displayName);
+				} else {
+					classicNick.textContent = originalClassic;
+				}
+			}
+
+			if (displayName) {
+				sender.setAttribute("title", nickname);
+				sender.setAttribute("data-silicon-title", "1");
+			} else if (sender.getAttribute("data-silicon-title") === "1") {
+				sender.removeAttribute("title");
+				sender.removeAttribute("data-silicon-title");
+			}
+
+			/* Nickname color chosen by the user (#rrggbb only) */
+			var originalColor = rememberOriginal(sender, "data-silicon-original-color", sender.style.color || "");
+			var color = (profile && typeof profile.color === "string" && SAFE_PROFILE_COLOR.test(profile.color)) ? profile.color : null;
+
+			sender.style.color = color || originalColor;
+
+			/* Avatar (raster data: URI only) */
+			var container = sender.parentNode;
+
+			if (container == null) {
+				return;
+			}
+
+			var image = container.querySelector ? container.querySelector("img.silicon-avatar") : null;
+			var avatar = (profile && typeof profile.avatar === "string" && SAFE_AVATAR_DATA_URI.test(profile.avatar)) ? profile.avatar : null;
+
+			if (avatar) {
+				if (image == null) {
+					image = document.createElement("img");
+					image.className = "silicon-avatar";
+					image.setAttribute("alt", "");
+					image.setAttribute("aria-hidden", "true");
+					container.insertBefore(image, sender);
+				}
+
+				if (image.getAttribute("src") !== avatar) {
+					image.setAttribute("src", avatar);
+				}
+			} else if (image && image.parentNode) {
+				image.parentNode.removeChild(image);
+			}
+		}
+
+		function redactionPlaceholderText(redactedBy, originalSender, reason) {
+			var redactor = (typeof redactedBy === "string") ? redactedBy.trim() : "";
+			var author = (typeof originalSender === "string") ? originalSender.trim() : "";
+			var why = (typeof reason === "string") ? reason.trim() : "";
+			var text;
+
+			if (redactor.length === 0) {
+				text = "Message deleted";
+			} else if (author.length === 0 || author.toLowerCase() === redactor.toLowerCase()) {
+				text = "Message deleted by " + redactor;
+			} else {
+				text = "Message removed by " + redactor;
+			}
+
+			if (why.length > 0) {
+				text += ". Reason: " + why;
+			}
+
+			return text;
+		}
+
+		function applyRedactionToLine(lineElement, entry) {
+			if (lineElement == null || entry == null || lineElement.getAttribute("data-silicon-redacted") === "1") {
+				return;
+			}
+
+			var body = getMessageBodyContainer(lineElement);
+
+			if (body == null) {
+				return;
+			}
+
+			var sender = lineSenderElement(lineElement);
+			var author = sender ? (sender.getAttribute("data-nickname") || "") : "";
+
+			if (openPickerLine === lineElement) {
+				closeOpenPicker();
+			}
+
+			if (focusedLine === lineElement) {
+				clearKeyboardFocus(true, false);
+			}
+
+			while (body.firstChild) {
+				body.removeChild(body.firstChild);
+			}
+
+			var placeholder = document.createElement("span");
+			placeholder.className = "silicon-redacted";
+			placeholder.appendChild(document.createTextNode(redactionPlaceholderText(entry.by, author, entry.reason)));
+			body.appendChild(placeholder);
+
+			lineElement.setAttribute("data-silicon-redacted", "1");
+		}
+
+		function cacheRedaction(messageId, entry) {
+			if (!redactionsByMsgId[messageId]) {
+				if (redactionOrder.length >= MAX_CACHED_REDACTIONS) {
+					var oldest = redactionOrder.shift();
+
+					if (oldest) {
+						delete redactionsByMsgId[oldest];
+					}
+				}
+
+				redactionOrder.push(messageId);
+			}
+
+			redactionsByMsgId[messageId] = entry;
+		}
+
+		function sendersForNickname(nickname) {
+			var buffer = getBuffer();
+
+			if (buffer == null || buffer.querySelectorAll == null) {
+				return [];
+			}
+
+			if (window.CSS && typeof window.CSS.escape === "function") {
+				return buffer.querySelectorAll(".sender[data-nickname=\"" + window.CSS.escape(nickname) + "\" i]");
+			}
+
+			var key = nickname.toLowerCase();
+			var matches = [];
+			var all = buffer.querySelectorAll(".sender[data-nickname]");
+
+			for (var i = 0; i < all.length; i++) {
+				if ((all[i].getAttribute("data-nickname") || "").toLowerCase() === key) {
+					matches.push(all[i]);
+				}
+			}
+
+			return matches;
+		}
+
 		function enhanceLine(lineElement) {
 			if (lineElement == null || lineElement.getAttribute == null) {
 				return;
@@ -1599,6 +1852,12 @@
 					triggerReaction,
 					togglePickerForLine
 				);
+			}
+
+			decorateSender(lineElement);
+
+			if (msgId && redactionsByMsgId[msgId]) {
+				applyRedactionToLine(lineElement, redactionsByMsgId[msgId]);
 			}
 		}
 
@@ -1684,6 +1943,62 @@
 				return markUnsentLineResolved(getBuffer(), token, document);
 			},
 
+			setRedactionEnabled: function (enabled) {
+				redactionEnabled = (enabled === true);
+
+				if (document.body) {
+					document.body.setAttribute("data-silicon-redact", redactionEnabled ? "1" : "0");
+				}
+			},
+
+			updateProfile: function (profile) {
+				if (profile == null || typeof profile.nickname !== "string" || profile.nickname.length === 0) {
+					return;
+				}
+
+				var key = profile.nickname.toLowerCase();
+				var entry = {
+					displayName: (typeof profile.displayName === "string") ? profile.displayName : null,
+					color: (typeof profile.color === "string") ? profile.color : null,
+					avatar: (typeof profile.avatar === "string") ? profile.avatar : null
+				};
+
+				if (entry.displayName || entry.color || entry.avatar) {
+					profilesByNick[key] = entry;
+				} else {
+					delete profilesByNick[key];
+				}
+
+				var senders = sendersForNickname(profile.nickname);
+
+				for (var i = 0; i < senders.length; i++) {
+					var line = findAncestorLine(senders[i]);
+
+					if (line) {
+						decorateSender(line);
+					}
+				}
+			},
+
+			markRedacted: function (messageId, redactedBy, reason) {
+				if (typeof messageId !== "string" || messageId.length === 0) {
+					return;
+				}
+
+				var entry = {
+					by: (typeof redactedBy === "string") ? redactedBy : null,
+					reason: (typeof reason === "string") ? reason : null
+				};
+
+				cacheRedaction(messageId, entry);
+
+				var targetLine = findLineByMessageId(messageId, getBuffer());
+
+				if (targetLine) {
+					applyRedactionToLine(targetLine, entry);
+				}
+			},
+
 			keyboardCommand: function (command) {
 				return handleKeyboardCommand(command);
 			},
@@ -1717,6 +2032,7 @@
 
 				if (document.body) {
 					document.body.setAttribute("data-silicon-ircv3", ircv3Enabled ? "1" : "0");
+					document.body.setAttribute("data-silicon-redact", redactionEnabled ? "1" : "0");
 				}
 
 				var buffer = getBuffer();

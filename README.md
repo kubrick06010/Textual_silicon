@@ -5,7 +5,7 @@
 
 Textual is a highly customizable app for interacting with Internet Relay Chat (IRC) chatrooms on macOS.
 
-Textual Silicon targets Apple Silicon (`arm64`) on macOS 12+ and includes modern IRCv3 support (`CAP LS 302`, `message-tags`, `msgid`, `batch`, `labeled-response`, `standard-replies`, `SASL SCRAM-SHA-256`, `sts`, `account-tag`/`account-notify`/`extended-join`/`invite-notify`/`setname`/`bot`/`extended-monitor`, `draft/chathistory`, `draft/read-marker`, `draft/multiline`, and native UI for `+reply` and `+draft/react`).
+Textual Silicon targets Apple Silicon (`arm64`) on macOS 12+ and includes modern IRCv3 support (`CAP LS 302`, `message-tags`, `msgid`, `batch`, `labeled-response`, `standard-replies`, `SASL SCRAM-SHA-256`, `sts`, `account-tag`/`account-notify`/`extended-join`/`invite-notify`/`setname`/`bot`/`extended-monitor`, `draft/chathistory`, `draft/read-marker`, `draft/multiline`, `draft/metadata-2` profiles and avatars, `draft/message-redaction`, `draft/channel-rename`, `draft/account-registration`, `draft/pre-away`, `+draft/channel-context`, `UTF8ONLY`, and native UI for `+reply` and `+draft/react`).
 
 Textual can be customized with styles written in CSS, HTML, and JavaScript; plugins written in Objective-C and Swift; and scripts written in AppleScript and other languages.
 

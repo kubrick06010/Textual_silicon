@@ -912,6 +912,19 @@ NS_ASSUME_NONNULL_BEGIN
 			}];
 }
 
+- (void)redactMessage:(id)inputData inWebView:(id)webView
+{
+	[self processInputData:inputData
+				 forCaller:@"app.redactMessage()"
+				 inWebView:webView
+			  withSelector:@selector(_redactMessage:)
+	  minimumArgumentCount:1
+			withValidation:^BOOL(NSUInteger argumentIndex, id argument) {
+				return ([argument isKindOfClass:[NSString class]] ||
+						(argumentIndex > 0 && [argument isKindOfClass:[NSNull class]]));
+			}];
+}
+
 - (void)resendUnsentMessage:(id)inputData inWebView:(id)webView
 {
 	[self processInputData:inputData
@@ -1753,6 +1766,29 @@ static NSTimeInterval TVCLogScriptTimestampArgument(NSArray *arguments, NSUInteg
 								 senderNickname:senderNickname
 								 messagePreview:messagePreview
 							   messageTimestamp:messageTimestamp];
+}
+
+- (void)_redactMessage:(TVCLogScriptEventSinkContext *)context
+{
+	IRCClient *client = context.associatedClient;
+	IRCChannel *channel = context.associatedChannel;
+
+	if (client == nil || channel == nil || [client supportsIRCv3MessageRedactionForChannel:channel] == NO) {
+		return;
+	}
+
+	NSString *messageIdentifier = TVCLogScriptPlainStringArgument(context.arguments, 0);
+
+	if (messageIdentifier.length == 0) {
+		return;
+	}
+
+	NSString *messagePreview = TVCLogScriptPlainStringArgument(context.arguments, 1);
+
+	[context.webViewPolicy confirmRedactionForClient:client
+											 channel:channel
+								   messageIdentifier:messageIdentifier
+									  messagePreview:messagePreview];
 }
 
 - (void)_resendUnsentMessage:(TVCLogScriptEventSinkContext *)context

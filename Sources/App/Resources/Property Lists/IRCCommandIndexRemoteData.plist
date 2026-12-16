@@ -5,7 +5,7 @@
 	<key>Reserved Information</key>
 	<dict>
 		<key>Next Index Value</key>
-		<real>1067</real>
+		<real>1072</real>
 	</dict>
 	<key>account</key>
 	<dict>
@@ -175,6 +175,13 @@
 		<key>outgoingColonIndex</key>
 		<integer>999</integer>
 	</dict>
+	<key>metadata</key>
+	<dict>
+		<key>indexValue</key>
+		<integer>1067</integer>
+		<key>outgoingColonIndex</key>
+		<integer>999</integer>
+	</dict>
 	<key>mode</key>
 	<dict>
 		<key>indexValue</key>
@@ -266,6 +273,27 @@
 		<key>outgoingColonIndex</key>
 		<integer>0</integer>
 	</dict>
+	<key>redact</key>
+	<dict>
+		<key>indexValue</key>
+		<integer>1068</integer>
+		<key>outgoingColonIndex</key>
+		<integer>999</integer>
+	</dict>
+	<key>register</key>
+	<dict>
+		<key>indexValue</key>
+		<integer>1069</integer>
+		<key>outgoingColonIndex</key>
+		<integer>999</integer>
+	</dict>
+	<key>rename</key>
+	<dict>
+		<key>indexValue</key>
+		<integer>1070</integer>
+		<key>outgoingColonIndex</key>
+		<integer>999</integer>
+	</dict>
 	<key>setname</key>
 	<dict>
 		<key>indexValue</key>
@@ -307,6 +335,13 @@
 		<integer>1037</integer>
 		<key>outgoingColonIndex</key>
 		<integer>3</integer>
+	</dict>
+	<key>verify</key>
+	<dict>
+		<key>indexValue</key>
+		<integer>1071</integer>
+		<key>outgoingColonIndex</key>
+		<integer>999</integer>
 	</dict>
 	<key>wallops</key>
 	<dict>

@@ -1047,4 +1047,238 @@
 	XCTAssertNil([store recordForToken:t3]);
 }
 
+#pragma mark - Block 7: draft/metadata-2
+
+- (void)testMetadataValueSanitization
+{
+	XCTAssertTrue(IRCv3IsValidAvatarURLString(@"https://example.com/me.png"));
+	XCTAssertFalse(IRCv3IsValidAvatarURLString(@"http://example.com/me.png"));
+	XCTAssertFalse(IRCv3IsValidAvatarURLString(@"ftp://example.com/me.png"));
+	XCTAssertFalse(IRCv3IsValidAvatarURLString(@"https:///nohost.png"));
+	XCTAssertFalse(IRCv3IsValidAvatarURLString(@"https://example.com/a b.png"));
+	XCTAssertFalse(IRCv3IsValidAvatarURLString(@"javascript:alert(1)"));
+	XCTAssertFalse(IRCv3IsValidAvatarURLString(nil));
+
+	XCTAssertEqualObjects(IRCv3NormalizedMetadataColor(@"#2F6F5E"), @"#2f6f5e");
+	XCTAssertEqualObjects(IRCv3NormalizedMetadataColor(@" #abc "), @"#aabbcc");
+	XCTAssertNil(IRCv3NormalizedMetadataColor(@"2f6f5e"));
+	XCTAssertNil(IRCv3NormalizedMetadataColor(@"#12345"));
+	XCTAssertNil(IRCv3NormalizedMetadataColor(@"#ggg"));
+	XCTAssertNil(IRCv3NormalizedMetadataColor(@"red; background:url(x)"));
+
+	XCTAssertEqualObjects(IRCv3SanitizedMetadataValue(@"display-name", @"  Ana Ruiz "), @"Ana Ruiz");
+	XCTAssertNil(IRCv3SanitizedMetadataValue(@"display-name", @"line\nbreak"));
+	XCTAssertNil(IRCv3SanitizedMetadataValue(@"display-name", [@"" stringByPaddingToLength:65 withString:@"x" startingAtIndex:0]));
+	XCTAssertEqualObjects(IRCv3SanitizedMetadataValue(@"homepage", @"http://ana.example.dev"), @"http://ana.example.dev");
+	XCTAssertNil(IRCv3SanitizedMetadataValue(@"homepage", @"mailto:ana@example.dev"));
+	XCTAssertEqualObjects(IRCv3SanitizedMetadataValue(@"STATUS", @"In a meeting"), @"In a meeting");
+	XCTAssertNil(IRCv3SanitizedMetadataValue(@"status", @"   "));
+
+	NSDictionary *profile = IRCv3SanitizedMetadataProfile(@{@"avatar": @"http://insecure/x.png",
+															 @"display-name": @"Haa",
+															 @"color": @"#ABC",
+															 @"unknown": @"x",
+															 @"status": @42});
+	XCTAssertEqualObjects(profile, (@{@"display-name": @"Haa", @"color": @"#aabbcc"}));
+}
+
+- (void)testMetadataSetAndSubscribeCommands
+{
+	NSArray *lines = IRCv3MetadataSetCommandLines((@{@"avatar": @"https://x.example/a.png", @"status": @"Hacking on it"}), nil);
+	XCTAssertEqualObjects(lines, (@[@"METADATA * SET avatar :https://x.example/a.png",
+									@"METADATA * SET status :Hacking on it"]));
+
+	/* Unchanged keys are skipped, removed keys are cleared */
+	lines = IRCv3MetadataSetCommandLines(@{@"avatar": @"https://x.example/a.png"},
+										 @{@"avatar": @"https://x.example/a.png", @"status": @"old"});
+	XCTAssertEqualObjects(lines, (@[@"METADATA * SET status"]));
+
+	XCTAssertEqualObjects(IRCv3MetadataSetCommandLines(nil, nil), (@[]));
+
+	XCTAssertEqualObjects(IRCv3MetadataSubscribeCommandLine(IRCv3MetadataProfileKeys()),
+						  @"METADATA * SUB avatar display-name color status homepage");
+	XCTAssertNil((IRCv3MetadataSubscribeCommandLine(@[@"bad key"])));
+	XCTAssertNil(IRCv3MetadataSubscribeCommandLine(nil));
+}
+
+- (void)testMetadataCapabilityAndEvents
+{
+	IRCv3MetadataCapability *capability = [IRCv3MetadataCapability capabilityWithValue:@"before-connect,max-subs=10,max-keys=5,max-value-bytes=300"];
+	XCTAssertTrue(capability.beforeConnect);
+	XCTAssertEqual(capability.maximumSubscriptions, 10u);
+	XCTAssertEqual(capability.maximumKeys, 5u);
+	XCTAssertEqual(capability.maximumValueBytes, 300u);
+
+	IRCv3MetadataCapability *empty = [IRCv3MetadataCapability capabilityWithValue:nil];
+	XCTAssertFalse(empty.beforeConnect);
+	XCTAssertEqual(empty.maximumSubscriptions, 0u);
+
+	IRCv3MetadataEvent *event = [IRCv3MetadataEvent eventWithMetadataParameters:@[@"ana", @"Avatar", @"*", @"https://x.example/a.png"]];
+	XCTAssertEqualObjects(event.target, @"ana");
+	XCTAssertEqualObjects(event.key, @"avatar");
+	XCTAssertEqualObjects(event.value, @"https://x.example/a.png");
+
+	IRCv3MetadataEvent *removed = [IRCv3MetadataEvent eventWithMetadataParameters:@[@"ana", @"status", @"*"]];
+	XCTAssertNil(removed.value);
+
+	IRCv3MetadataEvent *numeric = [IRCv3MetadataEvent eventWithKeyValueNumericParameters:@[@"me", @"bob", @"color", @"*", @"#ff0000"]];
+	XCTAssertEqualObjects(numeric.target, @"bob");
+	XCTAssertEqualObjects(numeric.value, @"#ff0000");
+
+	IRCv3MetadataEvent *notSet = [IRCv3MetadataEvent eventWithKeyNotSetNumericParameters:@[@"me", @"bob", @"avatar", @"key not set"]];
+	XCTAssertEqualObjects(notSet.key, @"avatar");
+	XCTAssertNil(notSet.value);
+
+	XCTAssertNil(([IRCv3MetadataEvent eventWithMetadataParameters:@[@"ana", @"bad key", @"*"]]));
+	XCTAssertNil(([IRCv3MetadataEvent eventWithMetadataParameters:@[@"ana"]]));
+}
+
+- (void)testAvatarPolicyAndSniffing
+{
+	XCTAssertTrue(IRCv3ShouldDisplayAvatar(IRCv3AvatarDisplayPolicyNever, NO, YES));
+	XCTAssertFalse(IRCv3ShouldDisplayAvatar(IRCv3AvatarDisplayPolicyNever, YES, NO));
+	XCTAssertTrue(IRCv3ShouldDisplayAvatar(IRCv3AvatarDisplayPolicyPrivateConversations, YES, NO));
+	XCTAssertFalse(IRCv3ShouldDisplayAvatar(IRCv3AvatarDisplayPolicyPrivateConversations, NO, NO));
+	XCTAssertTrue(IRCv3ShouldDisplayAvatar(IRCv3AvatarDisplayPolicyEveryone, NO, NO));
+
+	const unsigned char png[] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D};
+	const unsigned char jpeg[] = {0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0, 1};
+	const unsigned char gif[] = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0};
+	const unsigned char webp[] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'};
+
+	XCTAssertEqualObjects(IRCv3SniffedAvatarMIMEType([NSData dataWithBytes:png length:sizeof(png)]), @"image/png");
+	XCTAssertEqualObjects(IRCv3SniffedAvatarMIMEType([NSData dataWithBytes:jpeg length:sizeof(jpeg)]), @"image/jpeg");
+	XCTAssertEqualObjects(IRCv3SniffedAvatarMIMEType([NSData dataWithBytes:gif length:sizeof(gif)]), @"image/gif");
+	XCTAssertEqualObjects(IRCv3SniffedAvatarMIMEType([NSData dataWithBytes:webp length:sizeof(webp)]), @"image/webp");
+	XCTAssertNil(IRCv3SniffedAvatarMIMEType([@"<svg onload=alert(1)></svg>" dataUsingEncoding:NSUTF8StringEncoding]));
+	XCTAssertNil(IRCv3SniffedAvatarMIMEType(nil));
+
+	NSString *dataURI = IRCv3AvatarDataURIForData([NSData dataWithBytes:png length:sizeof(png)]);
+	XCTAssertTrue([dataURI hasPrefix:@"data:image/png;base64,"]);
+
+	NSMutableData *oversized = [NSMutableData dataWithBytes:png length:sizeof(png)];
+	oversized.length = IRCv3AvatarMaximumByteCount + 1;
+	XCTAssertNil(IRCv3AvatarDataURIForData(oversized));
+}
+
+#pragma mark - Block 7: draft/message-redaction
+
+- (void)testRedactParsingAndCommand
+{
+	IRCv3RedactEvent *event = [IRCv3RedactEvent eventWithParameters:@[@"#silicon", @"abc123", @"spam"]];
+	XCTAssertEqualObjects(event.target, @"#silicon");
+	XCTAssertEqualObjects(event.messageIdentifier, @"abc123");
+	XCTAssertEqualObjects(event.reason, @"spam");
+
+	XCTAssertNil(([IRCv3RedactEvent eventWithParameters:@[@"#silicon", @"abc123", @"   "]].reason));
+	XCTAssertNil(([IRCv3RedactEvent eventWithParameters:@[@"#silicon"]]));
+	XCTAssertNil(([IRCv3RedactEvent eventWithParameters:@[@"#silicon", @"bad id"]]));
+
+	XCTAssertEqualObjects(IRCv3RedactCommandLine(@"#silicon", @"abc123", nil), @"REDACT #silicon abc123");
+	XCTAssertEqualObjects(IRCv3RedactCommandLine(@"#silicon", @"abc123", @" typo "), @"REDACT #silicon abc123 :typo");
+	XCTAssertNil(IRCv3RedactCommandLine(@"#silicon", @"abc123", @"bad\r\nQUIT"));
+	XCTAssertNil(IRCv3RedactCommandLine(@"#silicon", @":abc", nil));
+
+	XCTAssertEqualObjects(IRCv3RedactionPlaceholderText(@"bob", @"bob", nil), @"Message deleted by bob");
+	XCTAssertEqualObjects(IRCv3RedactionPlaceholderText(@"ana", @"bob", @"spam"), @"Message removed by ana. Reason: spam");
+	XCTAssertEqualObjects(IRCv3RedactionPlaceholderText(@"bob", nil, nil), @"Message deleted by bob");
+	XCTAssertEqualObjects(IRCv3RedactionPlaceholderText(nil, nil, nil), @"Message deleted");
+}
+
+- (void)testRedactionTrackerBoundsAndRename
+{
+	IRCv3RedactionTracker *tracker = [[IRCv3RedactionTracker alloc] initWithCapacityPerTarget:2];
+
+	XCTAssertTrue([tracker recordRedactionOfMessageIdentifier:@"m1" inTarget:@"#Dev" redactedBy:@"bob" reason:nil]);
+	XCTAssertFalse([tracker recordRedactionOfMessageIdentifier:@"m1" inTarget:@"#dev" redactedBy:@"bob" reason:nil]);
+	XCTAssertTrue([tracker recordRedactionOfMessageIdentifier:@"m2" inTarget:@"#dev" redactedBy:@"ana" reason:@"spam"]);
+	XCTAssertTrue([tracker recordRedactionOfMessageIdentifier:@"m3" inTarget:@"#dev" redactedBy:nil reason:nil]);
+
+	XCTAssertFalse([tracker hasRedactionForMessageIdentifier:@"m1" inTarget:@"#dev"]);
+	XCTAssertTrue([tracker hasRedactionForMessageIdentifier:@"m3" inTarget:@"#DEV"]);
+
+	NSArray *redactions = [tracker redactionsInTarget:@"#dev"];
+	XCTAssertEqual(redactions.count, 2u);
+	XCTAssertEqualObjects(redactions[0], (@{@"msgid": @"m2", @"by": @"ana", @"reason": @"spam"}));
+	XCTAssertEqualObjects(redactions[1], (@{@"msgid": @"m3"}));
+
+	[tracker renameTarget:@"#dev" to:@"#silicon"];
+	XCTAssertEqual([tracker redactionsInTarget:@"#dev"].count, 0u);
+	XCTAssertTrue([tracker hasRedactionForMessageIdentifier:@"m2" inTarget:@"#silicon"]);
+
+	[tracker clearTarget:@"#silicon"];
+	XCTAssertEqual([tracker redactionsInTarget:@"#silicon"].count, 0u);
+}
+
+#pragma mark - Block 7: draft/channel-rename, account-registration, channel-context, pre-away
+
+- (void)testRenameEventParsing
+{
+	IRCv3RenameEvent *event = [IRCv3RenameEvent eventWithParameters:@[@"#textual-dev", @"#silicon", @"Project renamed"]];
+	XCTAssertEqualObjects(event.oldChannelName, @"#textual-dev");
+	XCTAssertEqualObjects(event.channelName, @"#silicon");
+	XCTAssertEqualObjects(event.reason, @"Project renamed");
+
+	XCTAssertNil(([IRCv3RenameEvent eventWithParameters:@[@"#a", @"#b"]].reason));
+	XCTAssertNil(([IRCv3RenameEvent eventWithParameters:@[@"#only"]]));
+	XCTAssertNil(([IRCv3RenameEvent eventWithParameters:@[@"#a", @"bad name"]]));
+}
+
+- (void)testAccountRegistration
+{
+	IRCv3AccountRegistrationCapability *capability = [IRCv3AccountRegistrationCapability capabilityWithValue:@"before-connect,email-required,custom-account-name"];
+	XCTAssertTrue(capability.beforeConnect);
+	XCTAssertTrue(capability.emailRequired);
+	XCTAssertTrue(capability.customAccountName);
+	XCTAssertFalse([IRCv3AccountRegistrationCapability capabilityWithValue:@""].emailRequired);
+
+	IRCv3AccountRegistrationReply *reply = [IRCv3AccountRegistrationReply replyWithCommand:@"REGISTER"
+																			   parameters:@[@"VERIFICATION_REQUIRED", @"Haa", @"Check your email"]];
+	XCTAssertEqual(reply.kind, IRCv3AccountRegistrationReplyKindVerificationRequired);
+	XCTAssertEqualObjects(reply.accountName, @"Haa");
+	XCTAssertEqualObjects(reply.message, @"Check your email");
+
+	XCTAssertEqual(([IRCv3AccountRegistrationReply replyWithCommand:@"register" parameters:@[@"success", @"Haa"]].kind),
+				   IRCv3AccountRegistrationReplyKindRegistered);
+	XCTAssertEqual(([IRCv3AccountRegistrationReply replyWithCommand:@"VERIFY" parameters:@[@"SUCCESS", @"Haa", @"ok"]].kind),
+				   IRCv3AccountRegistrationReplyKindVerified);
+	XCTAssertNil(([IRCv3AccountRegistrationReply replyWithCommand:@"VERIFY" parameters:@[@"VERIFICATION_REQUIRED", @"Haa"]]));
+	XCTAssertNil(([IRCv3AccountRegistrationReply replyWithCommand:@"REGISTER" parameters:@[@"SUCCESS"]]));
+
+	XCTAssertEqualObjects(IRCv3RegisterCommandLine(@"Haa", @"haa@example.com", @"correct horse"),
+						  @"REGISTER Haa haa@example.com :correct horse");
+	XCTAssertEqualObjects(IRCv3RegisterCommandLine(@"*", nil, @"pw"), @"REGISTER * * :pw");
+	XCTAssertNil(IRCv3RegisterCommandLine(@"Haa", @"not-an-email", @"pw"));
+	XCTAssertNil(IRCv3RegisterCommandLine(@"Haa Bad", nil, @"pw"));
+	XCTAssertNil(IRCv3RegisterCommandLine(@"Haa", nil, @"pw\r\nQUIT"));
+	XCTAssertNil(IRCv3RegisterCommandLine(@"Haa", nil, @""));
+
+	XCTAssertEqualObjects(IRCv3VerifyCommandLine(@"Haa", @" 4F7-K2Q "), @"VERIFY Haa 4F7-K2Q");
+	XCTAssertNil(IRCv3VerifyCommandLine(@"Haa", @"two words"));
+}
+
+- (void)testChannelContextAndPreAway
+{
+	XCTAssertEqualObjects((IRCv3ChannelContextFromTags(@{@"+draft/channel-context": @"#silicon"}, nil)), @"#silicon");
+	XCTAssertEqualObjects((IRCv3ChannelContextFromTags(@{@"+draft/channel-context": @"!chan"}, @[@"!"])), @"!chan");
+	XCTAssertNil((IRCv3ChannelContextFromTags(@{@"+draft/channel-context": @"nick"}, nil)));
+	XCTAssertNil((IRCv3ChannelContextFromTags(@{@"+draft/channel-context": @"#"}, nil)));
+	XCTAssertNil(IRCv3ChannelContextFromTags(@{}, nil));
+	XCTAssertNil(IRCv3ChannelContextFromTags(nil, nil));
+
+	XCTAssertEqualObjects(IRCv3AwayMessageToRestoreOnReconnect(YES, YES, @" Lunch "), @"Lunch");
+	XCTAssertNil(IRCv3AwayMessageToRestoreOnReconnect(NO, YES, @"Lunch"));
+	XCTAssertNil(IRCv3AwayMessageToRestoreOnReconnect(YES, NO, @"Lunch"));
+	XCTAssertNil(IRCv3AwayMessageToRestoreOnReconnect(YES, YES, @"  "));
+	XCTAssertNil(IRCv3AwayMessageToRestoreOnReconnect(YES, YES, @"bad\nline"));
+
+	/* Failed reconnect attempts before 001 must not wipe the pending away message */
+	NSString *pending = IRCv3NextAwayCommentToRestoreOnDisconnect(YES, YES, YES, @"Lunch", nil);
+	XCTAssertEqualObjects(pending, @"Lunch");
+	XCTAssertEqualObjects(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, NO, NO, @"Lunch", pending), @"Lunch");
+	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(NO, NO, NO, @"Lunch", pending));
+	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, YES, NO, @"Lunch", pending));
+	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, NO, NO, @"Lunch", @"bad\r\n"));
+}
+
 @end
