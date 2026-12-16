@@ -821,6 +821,32 @@ FOUNDATION_EXPORT NSUInteger const IRCSpeakerActivityTrackerDefaultCapacityPerTa
 - (void)resetAll;
 @end
 
+#pragma mark - Connection indicator (server list)
+
+typedef NS_ENUM(NSUInteger, IRCConnectionIndicatorState) {
+	IRCConnectionIndicatorStateDisconnected = 0,
+	IRCConnectionIndicatorStateConnecting,
+	IRCConnectionIndicatorStateConnected,
+	IRCConnectionIndicatorStateReconnecting,
+	IRCConnectionIndicatorStateFailed
+};
+
+/* Logged in wins over connecting, which wins over a pending reconnect, which wins over a
+ reconnect stopped by a fatal error (login rejected, ban); otherwise disconnected. */
+FOUNDATION_EXPORT IRCConnectionIndicatorState IRCConnectionIndicatorStateMake(BOOL isLoggedIn,
+																			   BOOL isConnectingOrConnected,
+																			   BOOL isReconnecting,
+																			   BOOL stoppedByFatalError);
+
+/* SF Symbol per state; each state has a different shape, not only a different color. */
+FOUNDATION_EXPORT NSString *IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorState state);
+
+/* "Connected · TLS", "Connected · Not encrypted", "Connecting…", "Reconnecting…",
+ "Not reconnecting: <reason>" or "Disconnected". TLS is only described while connected. */
+FOUNDATION_EXPORT NSString *IRCConnectionIndicatorDescription(IRCConnectionIndicatorState state,
+															  BOOL isSecured,
+															  NSString * _Nullable failureReason);
+
 #pragma mark - IRCv3 Pre-Away (draft/pre-away)
 
 /* Away message to restore after a reconnect, or nil when nothing should be restored. */

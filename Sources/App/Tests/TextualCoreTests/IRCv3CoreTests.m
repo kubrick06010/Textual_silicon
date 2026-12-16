@@ -1345,4 +1345,29 @@
 	XCTAssertEqual([tracker lastActivityForNickname:@"carol" inTarget:@"#madrid2"], 0.0);
 }
 
+#pragma mark - Block 8: connection indicator
+
+- (void)testConnectionIndicator
+{
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(YES, YES, YES, YES), IRCConnectionIndicatorStateConnected);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, YES, YES, NO), IRCConnectionIndicatorStateConnecting);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, NO, YES, YES), IRCConnectionIndicatorStateReconnecting);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, NO, NO, YES), IRCConnectionIndicatorStateFailed);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, NO, NO, NO), IRCConnectionIndicatorStateDisconnected);
+
+	NSSet *symbols = [NSSet setWithArray:@[IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateConnected),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateConnecting),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateReconnecting),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateFailed),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateDisconnected)]];
+	XCTAssertEqual(symbols.count, 5u);
+
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateConnected, YES, nil), @"Connected \u00B7 TLS");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateConnected, NO, nil), @"Connected \u00B7 Not encrypted");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateConnecting, YES, nil), @"Connecting\u2026");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateFailed, NO, @" Login rejected (465) "), @"Not reconnecting: Login rejected (465)");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateFailed, NO, nil), @"Not reconnecting");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateDisconnected, YES, nil), @"Disconnected");
+}
+
 @end

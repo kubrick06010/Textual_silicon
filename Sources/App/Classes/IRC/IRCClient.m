@@ -16898,6 +16898,16 @@ present_error:
 	});
 }
 
+- (BOOL)reconnectStoppedByFatalError
+{
+	return self.reconnectPolicy.suppressedDueToFatalError;
+}
+
+- (nullable NSString *)reconnectStoppedReason
+{
+	return self.reconnectPolicy.fatalErrorReason;
+}
+
 - (nullable NSString *)_ircv3LocalNickname
 {
 	/* While disconnected, history lines still carry the configured nickname. */

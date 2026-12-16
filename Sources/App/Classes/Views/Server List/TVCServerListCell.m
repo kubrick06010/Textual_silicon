@@ -46,6 +46,8 @@
 #import "TVCServerListAppearancePrivate.h"
 #import "TVCServerListPrivate.h"
 #import "TVCServerListCellPrivate.h"
+#import "IRCClientPrivate.h"
+#import "IRCv3Core.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -203,6 +205,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 	NSAttributedString *newValue = [self attributedTextFieldValueWithAppearance:appearance inContext:drawingContext];
 
+	if (isGroupItem) {
+		newValue = [self connectionDecoratedServerTitle:newValue];
+	}
+
 	self.cellTextField.attributedStringValue = newValue;
 
 	if (isGroupItem == NO) {
@@ -334,6 +340,117 @@ NS_ASSUME_NONNULL_BEGIN
 	[mutableStringValue endEditing];
 
 	return mutableStringValue;
+}
+
+#pragma mark -
+#pragma mark Connection Indicator
+
+- (nullable NSTextAttachment *)connectionIndicatorAttachmentWithSymbolName:(NSString *)symbolName
+															   color:(NSColor *)color
+														 description:(NSString *)description
+																font:(NSFont *)font
+{
+	NSImage *image = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:description];
+
+	if (image == nil) {
+		return nil;
+	}
+
+	NSImageSymbolConfiguration *configuration =
+	[[NSImageSymbolConfiguration configurationWithPointSize:(font.pointSize * 0.72) weight:NSFontWeightSemibold]
+	 configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
+
+	image = [image imageWithSymbolConfiguration:configuration];
+
+	if (image == nil) {
+		return nil;
+	}
+
+	NSTextAttachment *attachment = [NSTextAttachment new];
+
+	attachment.image = image;
+
+	NSSize imageSize = image.size;
+
+	/* Center the symbol on the capital letters of the server name. */
+	attachment.bounds = NSMakeRect(0.0, round((font.capHeight - imageSize.height) / 2.0), imageSize.width, imageSize.height);
+
+	return attachment;
+}
+
+- (NSAttributedString *)connectionDecoratedServerTitle:(NSAttributedString *)title
+{
+	NSParameterAssert(title != nil);
+
+	IRCClient *client = (IRCClient *)self.cellItem;
+
+	if ([client isKindOfClass:[IRCClient class]] == NO || title.length == 0) {
+		return title;
+	}
+
+	IRCConnectionIndicatorState state =
+	IRCConnectionIndicatorStateMake(client.isLoggedIn,
+									(client.isConnecting || client.isConnected),
+									client.isReconnecting,
+									client.reconnectStoppedByFatalError);
+
+	BOOL isConnected = (state == IRCConnectionIndicatorStateConnected);
+
+	NSString *description = IRCConnectionIndicatorDescription(state, client.isSecured, client.reconnectStoppedReason);
+
+	NSColor *stateColor = nil;
+
+	switch (state) {
+		case IRCConnectionIndicatorStateConnected:
+			stateColor = [NSColor systemGreenColor];
+			break;
+		case IRCConnectionIndicatorStateConnecting:
+		case IRCConnectionIndicatorStateReconnecting:
+			stateColor = [NSColor systemOrangeColor];
+			break;
+		case IRCConnectionIndicatorStateFailed:
+			stateColor = [NSColor systemRedColor];
+			break;
+		case IRCConnectionIndicatorStateDisconnected:
+			stateColor = [NSColor tertiaryLabelColor];
+			break;
+	}
+
+	NSDictionary<NSAttributedStringKey, id> *attributes = [title attributesAtIndex:0 effectiveRange:NULL];
+
+	NSFont *font = (attributes[NSFontAttributeName] ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]);
+
+	NSMutableAttributedString *decorated = [NSMutableAttributedString new];
+
+	NSTextAttachment *stateAttachment = [self connectionIndicatorAttachmentWithSymbolName:IRCConnectionIndicatorSymbolName(state)
+																					color:stateColor
+																			  description:description
+																					 font:font];
+
+	if (stateAttachment) {
+		[decorated appendAttributedString:[NSAttributedString attributedStringWithAttachment:stateAttachment]];
+		[decorated appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attributes]];
+	}
+
+	[decorated appendAttributedString:title];
+
+	/* TLS: closed padlock when encrypted, open amber padlock when not. Only while connected. */
+	if (isConnected) {
+		NSTextAttachment *lockAttachment =
+		[self connectionIndicatorAttachmentWithSymbolName:(client.isSecured ? @"lock.fill" : @"lock.open.fill")
+													color:(client.isSecured ? [NSColor secondaryLabelColor] : [NSColor systemOrangeColor])
+											  description:(client.isSecured ? TXLocalizationNotNeeded(@"Encrypted (TLS)") : TXLocalizationNotNeeded(@"Not encrypted"))
+													 font:font];
+
+		if (lockAttachment) {
+			[decorated appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attributes]];
+			[decorated appendAttributedString:[NSAttributedString attributedStringWithAttachment:lockAttachment]];
+		}
+	}
+
+	self.toolTip = [NSString stringWithFormat:@"%@ \u2014 %@", client.networkNameAlt, description];
+
+	return [decorated copy];
 }
 
 #pragma mark -

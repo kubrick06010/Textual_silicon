@@ -5578,4 +5578,70 @@ NSUInteger const IRCSpeakerActivityTrackerDefaultCapacityPerTarget = 512;
 
 @end
 
+#pragma mark - Connection indicator (server list)
+
+IRCConnectionIndicatorState IRCConnectionIndicatorStateMake(BOOL isLoggedIn,
+															BOOL isConnectingOrConnected,
+															BOOL isReconnecting,
+															BOOL stoppedByFatalError)
+{
+	if (isLoggedIn) {
+		return IRCConnectionIndicatorStateConnected;
+	}
+
+	if (isConnectingOrConnected) {
+		return IRCConnectionIndicatorStateConnecting;
+	}
+
+	if (isReconnecting) {
+		return IRCConnectionIndicatorStateReconnecting;
+	}
+
+	if (stoppedByFatalError) {
+		return IRCConnectionIndicatorStateFailed;
+	}
+
+	return IRCConnectionIndicatorStateDisconnected;
+}
+
+NSString *IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorState state)
+{
+	switch (state) {
+		case IRCConnectionIndicatorStateConnected:
+			return @"circle.fill";
+		case IRCConnectionIndicatorStateConnecting:
+			return @"circle.dashed";
+		case IRCConnectionIndicatorStateReconnecting:
+			return @"circle.circle";
+		case IRCConnectionIndicatorStateFailed:
+			return @"exclamationmark.circle.fill";
+		case IRCConnectionIndicatorStateDisconnected:
+			return @"circle";
+	}
+
+	return @"circle";
+}
+
+NSString *IRCConnectionIndicatorDescription(IRCConnectionIndicatorState state, BOOL isSecured, NSString * _Nullable failureReason)
+{
+	switch (state) {
+		case IRCConnectionIndicatorStateConnected:
+			return (isSecured ? @"Connected \u00B7 TLS" : @"Connected \u00B7 Not encrypted");
+		case IRCConnectionIndicatorStateConnecting:
+			return @"Connecting\u2026";
+		case IRCConnectionIndicatorStateReconnecting:
+			return @"Reconnecting\u2026";
+		case IRCConnectionIndicatorStateFailed:
+		{
+			NSString *reason = _IRCv3TrimmedNonEmpty(failureReason);
+
+			return (reason ? [@"Not reconnecting: " stringByAppendingString:reason] : @"Not reconnecting");
+		}
+		case IRCConnectionIndicatorStateDisconnected:
+			return @"Disconnected";
+	}
+
+	return @"Disconnected";
+}
+
 NS_ASSUME_NONNULL_END
