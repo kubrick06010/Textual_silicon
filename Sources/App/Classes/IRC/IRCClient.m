@@ -12153,7 +12153,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 				memberMutable.modes = userModes;
 
-				[channel addMember:memberMutable];
+				[channel addMember:memberMutable checkForDuplicates:YES];
 			}
 			else if (userChanged)
 			{
@@ -12289,10 +12289,11 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 					memberMutable = [member mutableCopy];
 				} else {
 					/* If a user with this name already exists in the channel,
-					 then we do not continue unless its us. We are added to the
-					 channel when the JOIN is received, but we still need modes. */
+					 then we skip it unless its us. We are added to the
+					 channel when the JOIN is received, but we still need modes.
+					 (This used to return, which dropped the rest of the reply.) */
 
-					return;
+					continue;
 				}
 
 				/* Create channel user */

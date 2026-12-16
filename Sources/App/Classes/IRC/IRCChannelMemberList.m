@@ -223,6 +223,44 @@ NS_ASSUME_NONNULL_BEGIN
 	return index;
 }
 
+/* The member already in the list for the same person: the one linked to the
+ user if it is really in the list, otherwise one with the same nickname (case
+ ignored). Two user objects can exist for one nickname, for example our own
+ when the server changed it while connecting; going by the user object alone
+ then let the same nickname in twice. */
+- (nullable IRCChannelUser *)nonatomic_existingMemberForMember:(IRCChannelUser *)member relatedMember:(nullable IRCChannelUser *)relatedMember
+{
+	NSParameterAssert(member != nil);
+
+	NSMutableArray *container = self.memberContainer;
+
+	if (relatedMember != nil && [container indexOfObjectIdenticalTo:relatedMember] != NSNotFound) {
+		return relatedMember;
+	}
+
+	NSString *nickname = member.user.nickname;
+
+	NSUInteger nicknameLength = nickname.length;
+
+	if (nicknameLength == 0) {
+		return nil;
+	}
+
+	/* Runs for every name in a NAMES reply: compare lengths first, and
+	 compare without creating lowercase copies. */
+	for (IRCChannelUser *existingMember in container) {
+		NSString *existingNickname = existingMember.user.nickname;
+
+		if (existingNickname.length == nicknameLength &&
+			[existingNickname caseInsensitiveCompare:nickname] == NSOrderedSame)
+		{
+			return existingMember;
+		}
+	}
+
+	return nil;
+}
+
 - (NSInteger)nonatomic_removeMember:(IRCChannelUser *)member
 {
 	NSParameterAssert(member != nil);
@@ -264,7 +302,13 @@ NS_ASSUME_NONNULL_BEGIN
 	IRCChannel *channel = self.channel;
 
 	if (checkForDuplicates) {
-		IRCChannelUser *oldMember = [member.user userAssociatedWithChannel:channel];
+		IRCChannelUser *relatedMember = [member.user userAssociatedWithChannel:channel];
+
+		__block IRCChannelUser *oldMember = nil;
+
+		[self.class accessMemberListUsingBlock:^{
+			oldMember = [self nonatomic_existingMemberForMember:member relatedMember:relatedMember];
+		}];
 
 		if (oldMember != nil) {
 			[self replaceMember:oldMember withMember:member];
