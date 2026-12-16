@@ -70,6 +70,17 @@ TEXTUAL_EXTERN BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLin
 - (void)print:(TVCLogLine *)logLine;
 - (void)print:(TVCLogLine *)logLine completionBlock:(nullable TVCLogControllerPrintOperationCompletionBlock)completionBlock;
 
+/* Load Earlier Messages: between these calls (made on the main thread) printed
+ lines are collected instead of appended, and when they have all rendered they
+ are inserted together above the oldest line, in order, keeping the reading
+ position. They are not written to the local log (newer lines are already
+ there) and do not change unread or highlight state. */
+- (void)beginInsertingEarlierLines;
+- (void)endInsertingEarlierLines;
+
+/* The oldest line in the view, as @[msgid or "", Unix timestamp string or ""]. */
+- (void)oldestLineReferenceWithCompletionHandler:(void (^)(NSString * _Nullable messageIdentifier, NSDate * _Nullable date))completionHandler;
+
 - (void)renderLogLineAtLineNumber:(NSString *)lineNumber
 			  numberOfLinesBefore:(NSUInteger)numberOfLinesBefore
 			   numberOfLinesAfter:(NSUInteger)numberOfLinesAfter

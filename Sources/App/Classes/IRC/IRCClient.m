@@ -280,6 +280,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, assign) BOOL utf8OnlyNoticeShown;
 @property (nonatomic, assign) NSTimeInterval chatHistoryReferenceTimeAtConnect;
 @property (nonatomic, assign) NSUInteger chatHistoryBatchProcessingDepth;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *earlierMessagesRequests; // label (or "target:<name>") → lowercase target
 @property (nonatomic, assign) BOOL echoMessageAwaitingMessageTags;
 @property (nonatomic, strong) IRCSpeakerActivityTracker *speakerActivityTracker;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
@@ -3480,6 +3481,128 @@ static NSString *IRCFishModeDisplayName(IRCFishMode mode)
 	}
 
 	return [self requestChatHistory:request completion:completion];
+}
+
+- (BOOL)canLoadEarlierMessagesInChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (self.isLoggedIn == NO ||
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityChatHistory] == NO ||
+		(channel.isChannel == NO && channel.isPrivateMessage == NO) ||
+		(channel.isChannel && channel.isActive == NO))
+	{
+		return NO;
+	}
+
+	NSString *lowercaseTarget = channel.name.lowercaseString;
+
+	return ([self.earlierMessagesRequests.allValues containsObject:lowercaseTarget] == NO);
+}
+
+- (BOOL)loadEarlierMessagesInChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if ([self canLoadEarlierMessagesInChannel:channel] == NO) {
+		return NO;
+	}
+
+	if (self.earlierMessagesRequests == nil) {
+		self.earlierMessagesRequests = [NSMutableDictionary dictionary];
+	}
+
+	NSString *target = channel.name;
+	NSString *lowercaseTarget = target.lowercaseString;
+
+	/* Reserve the target while the oldest line is read from the view. */
+	NSString *reservation = [@"pending:" stringByAppendingString:lowercaseTarget];
+
+	self.earlierMessagesRequests[reservation] = lowercaseTarget;
+
+	[channel.viewController oldestLineReferenceWithCompletionHandler:^(NSString * _Nullable messageIdentifier, NSDate * _Nullable date) {
+		[self.earlierMessagesRequests removeObjectForKey:reservation];
+
+		if (self.isLoggedIn == NO) {
+			return;
+		}
+
+		/* Nothing in the view: the latest messages are the earliest we lack. */
+		NSString *reference = IRCv3ChatHistoryReferenceString(messageIdentifier, (date ?: [NSDate date]));
+
+		IRCv3ChatHistoryRequest *request = [IRCv3ChatHistoryRequest beforeRequestForTarget:target
+																				 reference:reference
+																					 limit:IRCv3ChatHistoryDefaultLimit
+																			serverMaxLimit:self.supportInfo.maximumChatHistoryLimit];
+
+		if (request == nil) {
+			return;
+		}
+
+		NSString *key = nil;
+
+		if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityLabeledResponse]) {
+			/* The reply is recognised by its label, so the history sent after
+			 joining a channel is never mistaken for it. The handler does not
+			 consume the reply: it is shown through normal batch processing. */
+			key = [self sendCommandWithLabel:@"CHATHISTORY"
+								   arguments:request.arguments
+									 timeout:IRCv3LabeledResponseDefaultTimeoutInterval
+								  completion:^BOOL(IRCv3LabeledResponse *response) {
+				return NO;
+			}];
+		}
+
+		if (key == nil) {
+			/* Without labeled-response the next history batch for the target is it. */
+			key = [@"target:" stringByAppendingString:lowercaseTarget];
+
+			[self send:@"CHATHISTORY" arguments:request.arguments];
+		}
+
+		self.earlierMessagesRequests[key] = lowercaseTarget;
+
+		/* Forget the request if no reply comes. */
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			[self.earlierMessagesRequests removeObjectForKey:key];
+		});
+
+		[self printDebugInformation:TXLocalizationNotNeeded(@"Loading earlier messages from the server…") inChannel:channel];
+	}];
+
+	return YES;
+}
+
+/* YES (and the request is forgotten) if this history batch answers Load Earlier Messages. */
+- (BOOL)_consumeEarlierMessagesRequestForBatchMessage:(IRCMessageBatchMessage *)batchMessage channel:(IRCChannel *)channel
+{
+	if (self.earlierMessagesRequests.count == 0) {
+		return NO;
+	}
+
+	IRCMessageBatchMessage *batch = batchMessage;
+
+	while (batch != nil) {
+		NSString *label = batch.batchLabel;
+
+		if (label.length > 0 && self.earlierMessagesRequests[label] != nil) {
+			[self.earlierMessagesRequests removeObjectForKey:label];
+
+			return YES;
+		}
+
+		batch = batch.parentBatchMessage;
+	}
+
+	NSString *targetKey = [@"target:" stringByAppendingString:channel.name.lowercaseString];
+
+	if (self.earlierMessagesRequests[targetKey] != nil) {
+		[self.earlierMessagesRequests removeObjectForKey:targetKey];
+
+		return YES;
+	}
+
+	return NO;
 }
 
 - (BOOL)requestChatHistoryBeforeForTarget:(NSString *)target
@@ -7260,6 +7383,8 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	@synchronized (self.userListPrivate) {
 		[self.userListPrivate removeAllObjects];
 	}
+
+	[self.earlierMessagesRequests removeAllObjects];
 }
 
 - (void)changeStateOff
@@ -10446,7 +10571,29 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		/* IRCv3 draft/chathistory: frame replayed messages and mark them so they render dimmed. */
 		IRCChannel *historyChannel = [self _channelForChatHistoryBatchMessage:batchMessage];
 
+		BOOL insertsEarlierLines = NO;
+
+		/* An empty reply to Load Earlier Messages: say so, and forget the request. */
+		if (historyChannel == nil &&
+			([batchMessage.batchType isEqualToStringIgnoringCase:@"chathistory"] ||
+			 [batchMessage.batchType isEqualToStringIgnoringCase:@"draft/chathistory"]))
+		{
+			NSString *emptyTarget = batchMessage.batchParameters.firstObject;
+
+			IRCChannel *emptyChannel = (emptyTarget.length > 0 ? [self findChannel:emptyTarget] : nil);
+
+			if (emptyChannel && [self _consumeEarlierMessagesRequestForBatchMessage:batchMessage channel:emptyChannel]) {
+				[self printDebugInformation:TXLocalizationNotNeeded(@"No earlier messages on the server.") inChannel:emptyChannel];
+			}
+		}
+
 		if (historyChannel) {
+			insertsEarlierLines = [self _consumeEarlierMessagesRequestForBatchMessage:batchMessage channel:historyChannel];
+
+			if (insertsEarlierLines) {
+				[historyChannel.viewController beginInsertingEarlierLines];
+			}
+
 			[self printDebugInformation:TXLocalizationNotNeeded(@"History from the server") inChannel:historyChannel];
 
 			self.chatHistoryBatchProcessingDepth += 1;
@@ -10468,6 +10615,10 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			self.chatHistoryBatchProcessingDepth -= 1;
 
 			[self printDebugInformation:TXLocalizationNotNeeded(@"End of history from the server") inChannel:historyChannel];
+
+			if (insertsEarlierLines) {
+				[historyChannel.viewController endInsertingEarlierLines];
+			}
 		}
 	}
 

@@ -170,6 +170,12 @@ enum : NSUInteger {
 									limit:(NSUInteger)limit
 							   completion:(nullable IRCv3LabeledResponseHandler)completion;
 
+/* Channel › Load Earlier Messages: CHATHISTORY BEFORE the oldest line in the
+ view, inserted above it. NO if chathistory is not available, the conversation
+ is not a channel or private conversation, or a request is already running. */
+- (BOOL)canLoadEarlierMessagesInChannel:(IRCChannel *)channel;
+- (BOOL)loadEarlierMessagesInChannel:(IRCChannel *)channel;
+
 - (void)queryReadMarkerForTarget:(NSString *)target;
 - (void)markChannelAsRead:(IRCChannel *)channel;
 

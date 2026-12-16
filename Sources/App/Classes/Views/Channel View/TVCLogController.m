@@ -82,7 +82,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readwrite) NSString *lineNumber;
 @end
 
+/* Lines printed while "Load Earlier Messages" output is being collected. */
+@interface TVCLogControllerEarlierLines : NSObject
+@property (nonatomic, strong) NSMutableArray<NSString *> *html;
+@property (nonatomic, strong) NSMutableArray<NSString *> *lineNumbers;
+@property (nonatomic, copy, nullable) TVCLogLine *lastLine; // For grouping within the batch
+@end
+
+@implementation TVCLogControllerEarlierLines
+@end
+
 @interface TVCLogController ()
+@property (nonatomic, strong, nullable) TVCLogControllerEarlierLines *earlierLines;
 @property (nonatomic, assign, readwrite, getter=viewIsLoaded) BOOL loaded;
 @property (nonatomic, assign) BOOL terminating;
 @property (nonatomic, assign) BOOL historyLoadedForFirstTime;
@@ -1515,6 +1526,103 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 }
 
 #pragma mark -
+#pragma mark Earlier Lines
+
+- (void)beginInsertingEarlierLines
+{
+	NSAssert([NSThread isMainThread], @"Call on the main thread");
+
+	TVCLogControllerEarlierLines *earlierLines = [TVCLogControllerEarlierLines new];
+
+	earlierLines.html = [NSMutableArray array];
+	earlierLines.lineNumbers = [NSMutableArray array];
+
+	self.earlierLines = earlierLines;
+}
+
+- (void)_printEarlierLine:(TVCLogLine *)logLine into:(TVCLogControllerEarlierLines *)earlierLines
+{
+	TVCLogLine *previousLine = earlierLines.lastLine;
+
+	earlierLines.lastLine = logLine;
+
+	TVCLogControllerPrintingBlock printBlock = ^(id operation) {
+		NSDictionary<NSString *, id> *resultInfo = nil;
+
+		NSString *html = [self renderLogLine:logLine previousLine:previousLine resultInfo:&resultInfo];
+
+		if (html == nil) {
+			return;
+		}
+
+		NSString *lineNumber = logLine.uniqueIdentifier;
+
+		XRPerformBlockAsynchronouslyOnMainQueue(^{
+			[earlierLines.html addObject:html];
+			[earlierLines.lineNumbers addObject:lineNumber];
+		});
+	};
+
+	_enqueueBlock(printBlock)
+}
+
+- (void)endInsertingEarlierLines
+{
+	NSAssert([NSThread isMainThread], @"Call on the main thread");
+
+	TVCLogControllerEarlierLines *earlierLines = self.earlierLines;
+
+	if (earlierLines == nil) {
+		return;
+	}
+
+	self.earlierLines = nil;
+
+	/* Runs after the lines printed above (operations for a view are chained),
+	 and its main queue block after theirs. */
+	TVCLogControllerPrintingBlock insertBlock = ^(id operation) {
+		XRPerformBlockAsynchronouslyOnMainQueue(^{
+			if (self.terminating || self.backingView == nil || earlierLines.html.count == 0) {
+				return;
+			}
+
+			[self _evaluateFunction:@"SiliconIRCv3.insertEarlierLines"
+					  withArguments:@[[earlierLines.html componentsJoinedByString:@""], [earlierLines.lineNumbers copy]]];
+		});
+	};
+
+	_enqueueBlock(insertBlock)
+}
+
+- (void)oldestLineReferenceWithCompletionHandler:(void (^)(NSString * _Nullable messageIdentifier, NSDate * _Nullable date))completionHandler
+{
+	NSParameterAssert(completionHandler != nil);
+
+	if (self.backingView == nil) {
+		completionHandler(nil, nil);
+
+		return;
+	}
+
+	[self.backingView arrayByEvaluatingFunction:@"SiliconIRCv3.oldestLineReference" completionHandler:^(NSArray * _Nullable result) {
+		NSString *messageIdentifier = nil;
+		NSDate *date = nil;
+
+		if (result.count == 2) {
+			if ([result[0] isKindOfClass:[NSString class]] && [result[0] length] > 0) {
+				messageIdentifier = result[0];
+			}
+
+			if ([result[1] isKindOfClass:[NSString class]] && [result[1] doubleValue] > 0) {
+				date = [NSDate dateWithTimeIntervalSince1970:[result[1] doubleValue]];
+			}
+		}
+
+		completionHandler(messageIdentifier, date);
+	}];
+}
+
+#pragma mark -
 #pragma mark Print
 
 - (void)print:(TVCLogLine *)logLine
@@ -1532,6 +1640,20 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	if ([logLine isKindOfClass:[TVCLogLineMutable class]]) {
 		logLine = [logLine copy];
+	}
+
+	/* Earlier lines go above everything: they neither use nor change the
+	 last line of the view, and are dropped if the view is not loaded. */
+	TVCLogControllerEarlierLines *earlierLines = self.earlierLines;
+
+	if (earlierLines) {
+		if (self.backingView == nil) {
+			return;
+		}
+
+		[self _printEarlierLine:logLine into:earlierLines];
+
+		return;
 	}
 
 	TVCLogLine *previousLine = self.lastLine;

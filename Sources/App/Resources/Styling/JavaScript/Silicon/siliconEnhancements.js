@@ -1967,6 +1967,52 @@
 				return markUnsentLineResolved(getBuffer(), token, document);
 			},
 
+			/* Load Earlier Messages: the oldest line in the view as [msgid, timestamp]. */
+			oldestLineReference: function () {
+				var line = getBuffer().querySelector("div.line[data-timestamp]");
+
+				if (!line) {
+					return ["", ""];
+				}
+
+				return [line.getAttribute("data-msgid") || "", line.getAttribute("data-timestamp") || ""];
+			},
+
+			/* Load Earlier Messages: insert lines above the oldest one, keeping the
+			 reading position. Unlike MessageBuffer.bufferElementPrepend this never
+			 trims the buffer (which could remove what was just inserted). */
+			insertEarlierLines: function (html, lineNumbers) {
+				if (typeof html !== "string" || html.length === 0) {
+					return;
+				}
+
+				var buffer = getBuffer();
+				var scroller = document.scrollingElement || document.documentElement;
+
+				var heightBefore = scroller.scrollHeight;
+				var topBefore = scroller.scrollTop;
+
+				buffer.insertAdjacentHTML("afterbegin", html);
+
+				var added = scroller.scrollHeight - heightBefore;
+
+				if (added > 0) {
+					scroller.scrollTop = topBefore + added;
+				}
+
+				var numbers = Array.isArray(lineNumbers) ? lineNumbers : [];
+
+				try {
+					if (typeof _MessageBuffer !== "undefined") {
+						_MessageBuffer._bufferCurrentSize += numbers.length;
+					}
+
+					_Textual.messageAddedToView(numbers, false);
+				} catch (error) {
+					console.error(error);
+				}
+			},
+
 			setRedactionEnabled: function (enabled) {
 				redactionEnabled = (enabled === true);
 
