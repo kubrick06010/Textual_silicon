@@ -621,6 +621,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 	self.profileAvatarStatusLabel = [self profileHelpLabel:@""];
 
+	/* Wrap within the URL field's width instead of truncating to one line. */
+	self.profileAvatarStatusLabel.preferredMaxLayoutWidth = 300.0;
+	self.profileAvatarStatusLabel.maximumNumberOfLines = 0;
+	[self.profileAvatarStatusLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
+															forOrientation:NSLayoutConstraintOrientationVertical];
+
 	NSStackView *avatarFieldStack = [NSStackView stackViewWithViews:@[self.profileAvatarURLField, self.profileAvatarStatusLabel]];
 	avatarFieldStack.orientation = NSUserInterfaceLayoutOrientationVertical;
 	avatarFieldStack.alignment = NSLayoutAttributeLeading;
