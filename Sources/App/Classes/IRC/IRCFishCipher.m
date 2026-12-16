@@ -515,38 +515,48 @@ static BOOL IRCFishIsAllowedControlByte(uint8_t byte)
 	}
 }
 
+/* FiSH has no integrity check, so a wrong key is told apart by its result
+ not looking like text: zero bytes other than the final padding, control
+ characters, or bytes that are neither UTF-8 nor Latin 1 that is at least two
+ thirds ASCII. */
 static NSString * _Nullable IRCFishTextFromDecryptedBytes(NSData *data)
 {
-	NSMutableData *cleaned = [NSMutableData dataWithCapacity:data.length];
-
 	const uint8_t *bytes = data.bytes;
 
-	for (NSUInteger i = 0; i < data.length; i++) {
-		if (bytes[i] == 0x00 || bytes[i] == 0x0A || bytes[i] == 0x0D) {
+	NSUInteger length = data.length;
+
+	while (length > 0 && bytes[length - 1] == 0x00) {
+		length -= 1;
+	}
+
+	NSMutableData *cleaned = [NSMutableData dataWithCapacity:length];
+
+	NSUInteger asciiPrintable = 0;
+
+	BOOL printableLatin1 = YES;
+
+	for (NSUInteger i = 0; i < length; i++) {
+		uint8_t byte = bytes[i];
+
+		if (byte == 0x0A || byte == 0x0D) { // Line breaks never reach the view
 			continue;
 		}
 
-		[cleaned appendBytes:(bytes + i) length:1];
+		if (byte < 0x20 && IRCFishIsAllowedControlByte(byte) == NO) {
+			return nil; // Includes zero bytes inside the text
+		}
+
+		if (byte >= 0x20 && byte < 0x7F) {
+			asciiPrintable += 1;
+		} else if (byte == 0x7F || (byte >= 0x80 && byte < 0xA0)) {
+			printableLatin1 = NO;
+		}
+
+		[cleaned appendBytes:&byte length:1];
 	}
 
 	if (cleaned.length == 0) {
 		return nil;
-	}
-
-	const uint8_t *cleanedBytes = cleaned.bytes;
-
-	BOOL printableLatin1 = YES;
-
-	for (NSUInteger i = 0; i < cleaned.length; i++) {
-		uint8_t byte = cleanedBytes[i];
-
-		if (byte < 0x20 && IRCFishIsAllowedControlByte(byte) == NO) {
-			return nil;
-		}
-
-		if (byte == 0x7F || (byte >= 0x80 && byte < 0xA0)) {
-			printableLatin1 = NO;
-		}
 	}
 
 	NSString *text = [[NSString alloc] initWithData:cleaned encoding:NSUTF8StringEncoding];
@@ -555,7 +565,9 @@ static NSString * _Nullable IRCFishTextFromDecryptedBytes(NSData *data)
 		return text;
 	}
 
-	if (printableLatin1) {
+	/* Older clients may send Latin 1. Accept it only when it is mostly ASCII,
+	 as text in Latin-script languages is; random bytes rarely are. */
+	if (printableLatin1 && (asciiPrintable * 3) >= (cleaned.length * 2)) {
 		return [[NSString alloc] initWithData:cleaned encoding:NSISOLatin1StringEncoding];
 	}
 
