@@ -666,8 +666,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 	[self populateISONTrackedUsersList];
 
-	/* Publish IRCv3 profile changes (draft/metadata-2) */
+	/* Publish IRCv3 profile changes (draft/metadata-2) and refresh our own profile in open views */
 	[self _ircv3PublishProfileMetadataIfNeeded];
+
+	[self _ircv3LocalProfileDidChange];
 
 	/* Post notification */
 	[RZNotificationCenter() postNotificationName:IRCClientConfigurationWasUpdatedNotification object:self userInfo:notificationUserInfo];
@@ -11055,6 +11057,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	/* IRCv3 profile (draft/metadata-2) and away restoration (draft/pre-away) */
 	[self _ircv3StartMetadataSessionIfNeeded];
+	[self _ircv3LocalProfileDidChange];
 	[self _ircv3RestoreAwayStatusAfterRegistrationIfNeeded];
 
 	/* Begin enforcing flood control */
@@ -16637,15 +16640,7 @@ present_error:
 		[self sendLine:line];
 	}
 
-	NSDictionary<NSString *, NSString *> *published = IRCv3SanitizedMetadataProfile(desired);
-
-	BOOL changed = ([published isEqualToDictionary:(self.publishedProfileMetadata ?: @{})] == NO);
-
-	self.publishedProfileMetadata = published;
-
-	if (changed && self.userNickname.length > 0) {
-		[self _ircv3ProfileDidChangeForNickname:self.userNickname];
-	}
+	self.publishedProfileMetadata = IRCv3SanitizedMetadataProfile(desired);
 }
 
 - (void)receiveMetadata:(IRCMessage *)m
@@ -16733,13 +16728,58 @@ present_error:
 	});
 }
 
+- (nullable NSString *)_ircv3LocalNickname
+{
+	/* While disconnected, history lines still carry the configured nickname. */
+	return (self.userNickname.length > 0 ? self.userNickname : self.config.nickname);
+}
+
+- (BOOL)_ircv3NicknameIsLocalUser:(NSString *)nickname
+{
+	if ([self nicknameIsMyself:nickname]) {
+		return YES;
+	}
+
+	NSString *localNickname = [self _ircv3LocalNickname];
+
+	return (localNickname.length > 0 && [nickname isEqualToStringIgnoringCase:localNickname]);
+}
+
+- (NSDictionary<NSString *, NSString *> *)_ircv3LocalProfileMetadata
+{
+	/* Our own profile is shown from the saved settings, whether or not the
+	 server supports draft/metadata-2, unless publishing is turned off. */
+	if (self.config.publishProfileMetadata == NO) {
+		return @{};
+	}
+
+	return (self.config.profileMetadata ?: @{});
+}
+
 - (nullable NSDictionary<NSString *, NSString *> *)_ircv3MetadataForNickname:(NSString *)nickname isLocalUser:(BOOL)isLocalUser
 {
 	if (isLocalUser) {
-		return self.publishedProfileMetadata;
+		return [self _ircv3LocalProfileMetadata];
 	}
 
 	return [self findUser:nickname].metadata;
+}
+
+- (void)_ircv3LocalProfileDidChange
+{
+	NSString *localNickname = [self _ircv3LocalNickname];
+
+	if (localNickname.length == 0) {
+		return;
+	}
+
+	for (IRCChannel *channel in self.channelList) {
+		if (channel.isUtility || (channel.isChannel == NO && channel.isPrivateMessage == NO)) {
+			continue;
+		}
+
+		[self _ircv3PushProfileForNickname:localNickname toChannel:channel isLocalUser:YES];
+	}
 }
 
 - (NSDictionary<NSString *, id> *)_ircv3ProfilePayloadForNickname:(NSString *)nickname
@@ -16785,10 +16825,8 @@ present_error:
 	return [payload copy];
 }
 
-- (void)_ircv3PushProfileForNickname:(NSString *)nickname toChannel:(IRCChannel *)channel
+- (void)_ircv3PushProfileForNickname:(NSString *)nickname toChannel:(IRCChannel *)channel isLocalUser:(BOOL)isLocalUser
 {
-	BOOL isLocalUser = [self nicknameIsMyself:nickname];
-
 	NSDictionary<NSString *, NSString *> *metadata = [self _ircv3MetadataForNickname:nickname isLocalUser:isLocalUser];
 
 	NSDictionary<NSString *, id> *payload = [self _ircv3ProfilePayloadForNickname:nickname
@@ -16803,25 +16841,27 @@ present_error:
 {
 	NSParameterAssert(nickname != nil);
 
-	BOOL isLocalUser = [self nicknameIsMyself:nickname];
+	if ([self _ircv3NicknameIsLocalUser:nickname]) {
+		[self _ircv3LocalProfileDidChange];
+
+		return;
+	}
 
 	for (IRCChannel *channel in self.channelList) {
 		if (channel.isUtility) {
 			continue;
 		}
 
-		BOOL relevant = isLocalUser;
+		BOOL relevant = NO;
 
-		if (relevant == NO) {
-			if (channel.isChannel) {
-				relevant = ([channel findMember:nickname] != nil);
-			} else if (channel.isPrivateMessage) {
-				relevant = [channel.name isEqualToStringIgnoringCase:nickname];
-			}
+		if (channel.isChannel) {
+			relevant = ([channel findMember:nickname] != nil);
+		} else if (channel.isPrivateMessage) {
+			relevant = [channel.name isEqualToStringIgnoringCase:nickname];
 		}
 
 		if (relevant) {
-			[self _ircv3PushProfileForNickname:nickname toChannel:channel];
+			[self _ircv3PushProfileForNickname:nickname toChannel:channel isLocalUser:NO];
 		}
 	}
 }
@@ -16834,11 +16874,13 @@ present_error:
 		return;
 	}
 
-	NSMutableOrderedSet<NSString *> *nicknames = [NSMutableOrderedSet orderedSet];
+	NSString *localNickname = [self _ircv3LocalNickname];
 
-	if (self.userNickname.length > 0 && self.publishedProfileMetadata.count > 0) {
-		[nicknames addObject:self.userNickname];
+	if (localNickname.length > 0 && [self _ircv3LocalProfileMetadata].count > 0) {
+		[self _ircv3PushProfileForNickname:localNickname toChannel:channel isLocalUser:YES];
 	}
+
+	NSMutableOrderedSet<NSString *> *nicknames = [NSMutableOrderedSet orderedSet];
 
 	if (channel.isPrivateMessage) {
 		if ([self findUser:channel.name].metadata.count > 0) {
@@ -16853,7 +16895,11 @@ present_error:
 	}
 
 	for (NSString *nickname in nicknames) {
-		[self _ircv3PushProfileForNickname:nickname toChannel:channel];
+		if ([self _ircv3NicknameIsLocalUser:nickname]) {
+			continue;
+		}
+
+		[self _ircv3PushProfileForNickname:nickname toChannel:channel isLocalUser:NO];
 	}
 }
 

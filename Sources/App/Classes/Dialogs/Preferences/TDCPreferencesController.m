@@ -452,7 +452,7 @@ NS_ASSUME_NONNULL_BEGIN
 		return self.contentViewIRCv3Privacy;
 	}
 
-	NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 560.0, 340.0)];
+	NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 670.0, 340.0)];
 
 	NSTextField *policyTitle = [NSTextField labelWithString:TXLocalizationNotNeeded(@"Show avatars from other people:")];
 	policyTitle.font = [NSFont boldSystemFontOfSize:[NSFont systemFontSize]];
@@ -478,7 +478,7 @@ NS_ASSUME_NONNULL_BEGIN
 	NSTextField *privacyNote = [NSTextField wrappingLabelWithString:TXLocalizationNotNeeded(@"Loading an avatar connects to a site the other person chose, which can reveal your IP address and when you are online. Only https links are loaded, without cookies; images over 1 MB, or that are not PNG, JPEG, GIF or WebP, are skipped. Your own avatar is always shown.")];
 	privacyNote.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
 	privacyNote.textColor = [NSColor secondaryLabelColor];
-	privacyNote.preferredMaxLayoutWidth = 480.0;
+	privacyNote.preferredMaxLayoutWidth = 614.0;
 
 	self.ircv3UseDisplayNamesCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Show display names instead of nicknames")
 														  target:self
@@ -524,7 +524,9 @@ NS_ASSUME_NONNULL_BEGIN
 		[stack.trailingAnchor constraintEqualToAnchor:rootView.trailingAnchor constant:-28.0],
 		[stack.bottomAnchor constraintEqualToAnchor:rootView.bottomAnchor constant:-24.0],
 		[separator.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
-		[rootView.widthAnchor constraintGreaterThanOrEqualToConstant:540.0]
+		/* Same width as the other panes: a narrower window pushes the
+		 Advanced toolbar item into the overflow menu. */
+		[rootView.widthAnchor constraintEqualToConstant:670.0]
 	]];
 
 	self.contentViewIRCv3Privacy = rootView;
