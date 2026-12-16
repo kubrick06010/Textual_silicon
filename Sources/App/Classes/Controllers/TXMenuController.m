@@ -139,6 +139,8 @@ NS_ASSUME_NONNULL_BEGIN
 		self.muteNotificationsSoundsFileMenuItem.state = NSControlStateValueOn;
 	}
 
+	[self setupFishMenuItems];
+
 	[self.channelViewGeneralMenu itemWithTag:MTWKGeneralChannelMenu].submenu = [self.mainMenuChannelMenu copy];
 
 	[self setupOtherServices];
@@ -166,6 +168,30 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)preferencesChanged
 {
 	[self.fileTransferController clearIPAddress];
+}
+
+/* Before "Channel Properties…" (the last group), in both the channel and the
+ private conversation menus, which are also the sidebar's right-click menus. */
+- (void)setupFishMenuItems
+{
+	for (NSMenu *menu in @[self.mainMenuChannelMenu ?: [NSMenu new], self.mainMenuQueryMenu ?: [NSMenu new]]) {
+		if (menu.numberOfItems == 0) {
+			continue;
+		}
+
+		NSInteger insertionIndex = menu.numberOfItems;
+
+		for (NSInteger i = (menu.numberOfItems - 1); i >= 0; i--) {
+			if ([menu itemAtIndex:i].isSeparatorItem) {
+				insertionIndex = i;
+
+				break;
+			}
+		}
+
+		[menu insertItem:[NSMenuItem separatorItem] atIndex:insertionIndex];
+		[menu insertItem:[[TXFishMenuController sharedController] encryptionMenuItem] atIndex:(insertionIndex + 1)];
+	}
 }
 
 - (void)setupMentionsMenuItem
@@ -4084,6 +4110,195 @@ NS_ASSUME_NONNULL_BEGIN
 	cell.edgeInsets = NSEdgeInsetsMake(6.0, 6.0, 6.0, 6.0);
 
 	return cell;
+}
+
+@end
+
+#pragma mark -
+#pragma mark FiSH Encryption Menu
+
+@implementation TXFishMenuController
+
++ (instancetype)sharedController
+{
+	static TXFishMenuController *sharedController = nil;
+
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		sharedController = [TXFishMenuController new];
+	});
+
+	return sharedController;
+}
+
+- (NSMenuItem *)encryptionMenuItem
+{
+	NSMenu *submenu = [[NSMenu alloc] initWithTitle:TXLocalizationNotNeeded(@"Encryption (FiSH)")];
+
+	NSMenuItem *setKey = [submenu addItemWithTitle:TXLocalizationNotNeeded(@"Set Encryption Key…") action:@selector(setFishKey:) keyEquivalent:@""];
+	NSMenuItem *removeKey = [submenu addItemWithTitle:TXLocalizationNotNeeded(@"Remove Encryption Key") action:@selector(removeFishKey:) keyEquivalent:@""];
+
+	[submenu addItem:[NSMenuItem separatorItem]];
+
+	NSMenuItem *keyExchange = [submenu addItemWithTitle:TXLocalizationNotNeeded(@"Key Exchange (DH1080)…") action:@selector(startFishKeyExchange:) keyEquivalent:@""];
+
+	keyExchange.toolTip = TXLocalizationNotNeeded(@"Agree on a key with the other person automatically. Private conversations only.");
+
+	for (NSMenuItem *item in @[setKey, removeKey, keyExchange]) {
+		item.target = self;
+	}
+
+	NSMenuItem *encryptionItem = [[NSMenuItem alloc] initWithTitle:TXLocalizationNotNeeded(@"Encryption (FiSH)") action:nil keyEquivalent:@""];
+
+	encryptionItem.submenu = submenu;
+
+	return encryptionItem;
+}
+
+- (nullable IRCChannel *)selectedConversation
+{
+	IRCChannel *channel = mainWindow().selectedChannel;
+
+	if (channel == nil || (channel.isChannel == NO && channel.isPrivateMessage == NO)) {
+		return nil;
+	}
+
+	return channel;
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem
+{
+	IRCChannel *channel = [self selectedConversation];
+
+	if (channel == nil || mainWindow().attachedSheet != nil) {
+		return NO;
+	}
+
+	IRCClient *client = channel.associatedClient;
+
+	if (menuItem.action == @selector(removeFishKey:)) {
+		return ([client fishKeyEntryForChannel:channel] != nil);
+	} else if (menuItem.action == @selector(startFishKeyExchange:)) {
+		menuItem.hidden = (channel.isPrivateMessage == NO);
+
+		return (channel.isPrivateMessage && client.isLoggedIn);
+	}
+
+	return YES;
+}
+
+- (void)setFishKey:(nullable id)sender
+{
+	IRCChannel *channel = [self selectedConversation];
+
+	if (channel) {
+		[self presentSetKeyForChannel:channel];
+	}
+}
+
+- (void)removeFishKey:(nullable id)sender
+{
+	IRCChannel *channel = [self selectedConversation];
+
+	if (channel) {
+		[channel.associatedClient removeFishKeyForChannel:channel];
+	}
+}
+
+- (void)startFishKeyExchange:(nullable id)sender
+{
+	IRCChannel *channel = [self selectedConversation];
+
+	if (channel.isPrivateMessage) {
+		[channel.associatedClient startFishKeyExchangeWithNickname:channel.name];
+	}
+}
+
+- (void)presentSetKeyForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	IRCClient *client = channel.associatedClient;
+
+	IRCFishKeyEntry *existing = [client fishKeyEntryForChannel:channel];
+
+	NSAlert *alert = [NSAlert new];
+
+	alert.messageText = [NSString stringWithFormat:TXLocalizationNotNeeded(@"Encryption Key for %@"), channel.name];
+
+	alert.informativeText = [NSString stringWithFormat:
+		TXLocalizationNotNeeded(@"Messages you send to %@ are encrypted with this key, and you can read others who use the same key. Share it privately, never in the conversation itself."),
+		channel.name];
+
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Set Key")];
+	[alert addButtonWithTitle:TXLocalizationNotNeeded(@"Cancel")];
+
+	NSSecureTextField *keyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)];
+
+	keyField.placeholderString = TXLocalizationNotNeeded(@"Key");
+	keyField.stringValue = (existing.key ?: @"");
+	keyField.accessibilityLabel = TXLocalizationNotNeeded(@"Key");
+
+	NSSegmentedControl *modeControl = [NSSegmentedControl segmentedControlWithLabels:@[TXLocalizationNotNeeded(@"CBC"), TXLocalizationNotNeeded(@"ECB (legacy)")]
+																	   trackingMode:NSSegmentSwitchTrackingSelectOne
+																			 target:nil
+																			 action:nil];
+
+	modeControl.selectedSegment = ((existing != nil && existing.mode == IRCFishModeECB) ? 1 : 0);
+	modeControl.accessibilityLabel = TXLocalizationNotNeeded(@"Mode");
+	modeControl.toolTip = TXLocalizationNotNeeded(@"CBC is the safer choice; use ECB only if the others use a client without CBC.");
+
+	NSTextField *modeLabel = [NSTextField labelWithString:TXLocalizationNotNeeded(@"Mode")];
+
+	NSStackView *modeRow = [NSStackView stackViewWithViews:@[modeLabel, modeControl]];
+
+	modeRow.spacing = 8.0;
+
+	NSButton *keychainCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Store the key in the Keychain") target:nil action:nil];
+
+	keychainCheck.state = ((existing == nil || existing.storedInKeychain) ? NSControlStateValueOn : NSControlStateValueOff);
+	keychainCheck.toolTip = TXLocalizationNotNeeded(@"Otherwise the key is forgotten when Textual quits.");
+
+	NSTextField *warning = [NSTextField wrappingLabelWithString:
+		TXLocalizationNotNeeded(@"FiSH (Blowfish) is compatibility encryption, not strong security. Server operators cannot read it, but anyone with the key can, and nothing proves who sent a message.")];
+
+	warning.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+	warning.textColor = NSColor.secondaryLabelColor;
+	warning.preferredMaxLayoutWidth = 300.0;
+
+	NSStackView *accessory = [NSStackView stackViewWithViews:@[keyField, modeRow, keychainCheck, warning]];
+
+	accessory.orientation = NSUserInterfaceLayoutOrientationVertical;
+	accessory.alignment = NSLayoutAttributeLeading;
+	accessory.spacing = 10.0;
+
+	[keyField.widthAnchor constraintEqualToConstant:300.0].active = YES;
+	[warning.widthAnchor constraintEqualToConstant:300.0].active = YES;
+
+	accessory.frame = NSMakeRect(0, 0, 300, accessory.fittingSize.height);
+
+	alert.accessoryView = accessory;
+
+	alert.window.initialFirstResponder = keyField;
+
+	[alert beginSheetModalForWindow:mainWindow() completionHandler:^(NSModalResponse returnCode) {
+		if (returnCode != NSAlertFirstButtonReturn) {
+			return;
+		}
+
+		NSString *key = keyField.stringValue;
+
+		IRCFishMode mode = ((modeControl.selectedSegment == 1) ? IRCFishModeECB : IRCFishModeCBC);
+
+		if (key.length == 0) {
+			[client removeFishKeyForChannel:channel];
+
+			return;
+		}
+
+		[client setFishKey:key mode:mode storeInKeychain:(keychainCheck.state == NSControlStateValueOn) forChannel:channel];
+	}];
 }
 
 @end

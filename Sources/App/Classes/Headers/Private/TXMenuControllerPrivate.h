@@ -98,4 +98,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)showMentionsWindow:(nullable id)sender;
 @end
 
+/* Channel › Encryption (FiSH) and the same submenu in the sidebar's right-click
+ menu for channels and private conversations. */
+@interface TXFishMenuController : NSObject <NSMenuItemValidation>
++ (instancetype)sharedController;
+- (NSMenuItem *)encryptionMenuItem; // A new item each time, with its submenu
+- (void)presentSetKeyForChannel:(IRCChannel *)channel;
+@end
+
 NS_ASSUME_NONNULL_END

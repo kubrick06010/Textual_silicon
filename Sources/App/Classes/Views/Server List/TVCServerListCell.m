@@ -207,6 +207,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 	if (isGroupItem) {
 		newValue = [self connectionDecoratedServerTitle:newValue];
+	} else {
+		newValue = [self encryptionDecoratedConversationTitle:newValue];
 	}
 
 	self.cellTextField.attributedStringValue = newValue;
@@ -449,6 +451,51 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 
 	self.toolTip = [NSString stringWithFormat:@"%@ \u2014 %@", client.networkNameAlt, description];
+
+	return [decorated copy];
+}
+
+/* A green padlock after a channel or private conversation with a FiSH key.
+ Green, unlike the grey TLS padlock of a server row. */
+- (NSAttributedString *)encryptionDecoratedConversationTitle:(NSAttributedString *)title
+{
+	NSParameterAssert(title != nil);
+
+	IRCChannel *channel = (IRCChannel *)self.cellItem;
+
+	if ([channel isKindOfClass:[IRCChannel class]] == NO || title.length == 0) {
+		return title;
+	}
+
+	IRCFishKeyEntry *fishKey = [channel.associatedClient fishKeyEntryForChannel:channel];
+
+	if (fishKey == nil) {
+		self.toolTip = nil; // Cells are reused
+
+		return title;
+	}
+
+	NSDictionary<NSAttributedStringKey, id> *attributes = [title attributesAtIndex:0 effectiveRange:NULL];
+
+	NSFont *font = (attributes[NSFontAttributeName] ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]);
+
+	NSString *description = [NSString stringWithFormat:TXLocalizationNotNeeded(@"Encrypted with FiSH (%@)"), ((fishKey.mode == IRCFishModeCBC) ? @"CBC" : @"ECB")];
+
+	NSTextAttachment *lockAttachment = [self connectionIndicatorAttachmentWithSymbolName:@"lock.fill"
+																				  color:[NSColor systemGreenColor]
+																			description:description
+																				   font:font];
+
+	if (lockAttachment == nil) {
+		return title;
+	}
+
+	NSMutableAttributedString *decorated = [title mutableCopy];
+
+	[decorated appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attributes]];
+	[decorated appendAttributedString:[NSAttributedString attributedStringWithAttachment:lockAttachment]];
+
+	self.toolTip = [NSString stringWithFormat:@"%@ \u2014 %@", channel.name, description];
 
 	return [decorated copy];
 }
