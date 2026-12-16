@@ -100,27 +100,27 @@ static NSString * _Nullable TVCMainWindowConnectionStatusForClient(IRCClient *cl
 	NSString *status;
 
 	if (client.isQuitting) {
-		status = TXTLS(@"TVCMainWindow[connectionStatusDisconnecting]");
+		status = TXTLS(@"TVCMainWindow[csx-dg]");
 	} else if (client.isConnected == NO && client.isConnecting == NO) {
 		if (client.isReconnecting) {
-			status = TXTLS(@"TVCMainWindow[connectionStatusWaitingToReconnect]");
+			status = TXTLS(@"TVCMainWindow[csw-rc]");
 		} else {
-			status = TXTLS(@"TVCMainWindow[connectionStatusDisconnected]");
+			status = TXTLS(@"TVCMainWindow[csd-on]");
 		}
 	} else if (client.isConnecting && client.isLoggedIn == NO) {
 		if (client.connectType == IRCClientConnectModeRetry || client.connectType == IRCClientConnectModeReconnect) {
-			status = TXTLS(@"TVCMainWindow[connectionStatusReconnecting]");
+			status = TXTLS(@"TVCMainWindow[csr-cn]");
 		} else {
-			status = TXTLS(@"TVCMainWindow[connectionStatusConnecting]");
+			status = TXTLS(@"TVCMainWindow[csc-ng]");
 		}
 	} else if (client.isConnected && client.isLoggedIn == NO) {
-		status = TXTLS(@"TVCMainWindow[connectionStatusLoggingIn]");
+		status = TXTLS(@"TVCMainWindow[csl-in]");
 	} else {
-		status = TXTLS(@"TVCMainWindow[connectionStatusConnected]");
+		status = TXTLS(@"TVCMainWindow[csc-on]");
 	}
 
 	if (client.lastConnectionErrorSummary.length > 0) {
-		status = TXTLS(@"TVCMainWindow[connectionStatusWithError]", status, client.lastConnectionErrorSummary);
+		status = TXTLS(@"TVCMainWindow[cse-rr]", status, client.lastConnectionErrorSummary);
 	}
 
 	return status;
@@ -504,9 +504,9 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 
 - (void)configureKeyboardNavigationAndAccessibility
 {
-	self.serverList.accessibilityLabel = TXTLS(@"Accessibility[serverList]");
-	self.memberList.accessibilityLabel = TXTLS(@"Accessibility[memberList]");
-	self.inputTextField.accessibilityLabel = TXTLS(@"Accessibility[messageInput]");
+	self.serverList.accessibilityLabel = TXTLS(@"Accessibility[axs-sl]");
+	self.memberList.accessibilityLabel = TXTLS(@"Accessibility[axm-ml]");
+	self.inputTextField.accessibilityLabel = TXTLS(@"Accessibility[axm-in]");
 
 	self.serverList.nextKeyView = self.inputTextField;
 	self.inputTextField.nextKeyView = self.memberList;
@@ -2828,7 +2828,7 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 
 	self.title = title;
 
-	[self setAccessibilityTitle:TXTLS(@"Accessibility[mainWindowStatus]", connectionStatus)];
+	[self setAccessibilityTitle:TXTLS(@"Accessibility[axs-mw]", connectionStatus)];
 }
 
 #pragma mark -
