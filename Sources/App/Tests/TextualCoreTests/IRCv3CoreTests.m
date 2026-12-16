@@ -1283,6 +1283,24 @@
 
 #pragma mark - Block 8: chat history on join
 
+- (void)testPlaybackOrChatHistoryForMissedMessages
+{
+	/* No playback capability: never playback. */
+	XCTAssertFalse(IRCv3UsesPlaybackForMissedMessages(NO, NO, NO));
+	XCTAssertFalse(IRCv3UsesPlaybackForMissedMessages(NO, YES, NO));
+	XCTAssertFalse(IRCv3UsesPlaybackForMissedMessages(NO, YES, YES));
+
+	/* Playback only (bouncer without CHATHISTORY): playback. */
+	XCTAssertTrue(IRCv3UsesPlaybackForMissedMessages(YES, NO, NO));
+	XCTAssertTrue(IRCv3UsesPlaybackForMissedMessages(YES, NO, YES));
+
+	/* Real ZNC keeps its playback module even if CHATHISTORY is offered. */
+	XCTAssertTrue(IRCv3UsesPlaybackForMissedMessages(YES, YES, YES));
+
+	/* Ergo: emulated znc.in/playback plus CHATHISTORY, not ZNC: CHATHISTORY. */
+	XCTAssertFalse(IRCv3UsesPlaybackForMissedMessages(YES, YES, NO));
+}
+
 - (void)testChatHistoryJoinReference
 {
 	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(NO, 0), @"*");

@@ -2362,11 +2362,18 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 #pragma mark -
 #pragma mark Playback
 
+- (BOOL)usesPlaybackForMissedMessages
+{
+	return IRCv3UsesPlaybackForMissedMessages([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPlayback],
+											  [self isCapabilityEnabled:ClientIRCv3SupportedCapabilityChatHistory],
+											  self.isConnectedToZNC);
+}
+
 - (void)playbackClearChannel:(IRCChannel *)channel
 {
 	NSParameterAssert(channel != nil);
 
-	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPlayback] == NO) {
+	if ([self usesPlaybackForMissedMessages] == NO) {
 		return;
 	}
 
@@ -2387,7 +2394,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 - (void)requestPlayback
 {
-	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPlayback] == NO) {
+	if ([self usesPlaybackForMissedMessages] == NO) {
 		return;
 	}
 
@@ -3133,7 +3140,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	}
 
 	/* ZNC / plan.io playback already replays what was missed. */
-	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPlayback]) {
+	if ([self usesPlaybackForMissedMessages]) {
 		return;
 	}
 
@@ -7295,7 +7302,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	/* If the playback module is in use, then all messages are
 	 set as historic, so we set any lines above our current 
 	 reference date as not historic to avoid collisions. */
-	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPlayback]) {
+	if ([self usesPlaybackForMissedMessages]) {
 		[message markAsNotHistoric];
 	}
 }
@@ -8010,6 +8017,12 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		self.isConnectedToZNC)
 	{
 		isSelfMessage = [self nicknameIsMyself:sender];
+	}
+
+	/* A "play" request to a server's emulated playback service (Ergo)
+	 comes back with echo-message: never open a conversation for it. */
+	if (isSelfMessage && self.isConnectedToZNC == NO && [target isEqualToStringIgnoringCase:@"*playback"]) {
+		return;
 	}
 
 	/* Does the query for the sender already exist?... */

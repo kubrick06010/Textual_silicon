@@ -233,6 +233,12 @@ FOUNDATION_EXPORT NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable
  what was missed since then is requested ("timestamp=…"); otherwise the latest messages ("*"). */
 FOUNDATION_EXPORT NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessionMessages, NSTimeInterval lastSeenServerTime);
 
+/* Whether missed messages are recovered with a playback module ("play" to *playback) instead of
+ CHATHISTORY. A real ZNC keeps using its playback module. A server that offers both, such as Ergo
+ (which emulates znc.in/playback), uses CHATHISTORY: its playback emulation returns nothing for
+ ordinary sessions and, with echo-message, the "play" request comes back as a private message. */
+FOUNDATION_EXPORT BOOL IRCv3UsesPlaybackForMissedMessages(BOOL playbackEnabled, BOOL chatHistoryEnabled, BOOL connectedToZNC);
+
 @interface IRCv3ChatHistoryRequest : NSObject
 @property (readonly, copy) NSString *subcommand;
 @property (readonly, copy, nullable) NSString *target;

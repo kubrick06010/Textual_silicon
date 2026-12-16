@@ -1401,6 +1401,15 @@ NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessionMessages, NSTimeI
 	return IRCv3ChatHistoryReferenceString(nil, [NSDate dateWithTimeIntervalSince1970:lastSeenServerTime]);
 }
 
+BOOL IRCv3UsesPlaybackForMissedMessages(BOOL playbackEnabled, BOOL chatHistoryEnabled, BOOL connectedToZNC)
+{
+	if (playbackEnabled == NO) {
+		return NO;
+	}
+
+	return (connectedToZNC || chatHistoryEnabled == NO);
+}
+
 @interface IRCv3ChatHistoryRequest ()
 @property (nonatomic, copy, readwrite) NSString *subcommand;
 @property (nonatomic, copy, readwrite, nullable) NSString *target;
