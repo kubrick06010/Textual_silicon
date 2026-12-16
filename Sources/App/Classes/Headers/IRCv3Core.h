@@ -789,6 +789,38 @@ FOUNDATION_EXPORT NSString * const IRCv3ChannelContextTagName;
 FOUNDATION_EXPORT NSString * _Nullable IRCv3ChannelContextFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags,
 																   NSArray<NSString *> * _Nullable channelPrefixes);
 
+#pragma mark - Membership event visibility (join, part, quit, nick)
+
+typedef NS_ENUM(NSUInteger, IRCMembershipEventVisibility) {
+	IRCMembershipEventVisibilityAll = 0,
+	IRCMembershipEventVisibilityActivePeople = 1,
+	IRCMembershipEventVisibilityNone = 2
+};
+
+FOUNDATION_EXPORT NSTimeInterval const IRCMembershipEventDefaultActivityWindow; // 1 hour
+
+/* lastSpokeAt is 0 when the person has not spoken in this channel. People we have an open
+ private conversation with are always shown unless visibility is None. */
+FOUNDATION_EXPORT BOOL IRCShouldShowMembershipEvent(IRCMembershipEventVisibility visibility,
+													 NSTimeInterval lastSpokeAt,
+													 NSTimeInterval now,
+													 NSTimeInterval activityWindow,
+													 BOOL hasOpenPrivateConversation);
+
+FOUNDATION_EXPORT NSUInteger const IRCSpeakerActivityTrackerDefaultCapacityPerTarget;
+
+/* When each person last spoke in each channel. Case-insensitive, bounded per channel. */
+@interface IRCSpeakerActivityTracker : NSObject
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacity NS_DESIGNATED_INITIALIZER;
+
+- (void)recordActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName atTime:(NSTimeInterval)time;
+- (NSTimeInterval)lastActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName; // 0 when unknown
+- (void)renameNickname:(NSString *)oldNickname to:(NSString *)newNickname;
+- (void)renameTarget:(NSString *)oldTargetName to:(NSString *)newTargetName;
+- (void)clearTarget:(NSString *)targetName;
+- (void)resetAll;
+@end
+
 #pragma mark - IRCv3 Pre-Away (draft/pre-away)
 
 /* Away message to restore after a reconnect, or nil when nothing should be restored. */

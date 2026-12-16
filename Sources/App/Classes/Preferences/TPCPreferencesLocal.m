@@ -471,6 +471,36 @@ NSUInteger const TPCPreferencesDictionaryVersion = 602;
 	return [RZUserDefaults() boolForKey:@"DisplayEventInLogView -> Join, Part, Quit"];
 }
 
++ (NSUInteger)membershipEventVisibility
+{
+	NSInteger visibility = [RZUserDefaults() integerForKey:@"Silicon -> Membership Event Visibility"];
+
+	return (visibility == 1 ? 1 : 0);
+}
+
++ (void)setMembershipEventVisibility:(NSUInteger)membershipEventVisibility
+{
+	[RZUserDefaults() setInteger:(membershipEventVisibility == 1 ? 1 : 0) forKey:@"Silicon -> Membership Event Visibility"];
+}
+
++ (NSTimeInterval)membershipEventActivityWindow
+{
+	NSInteger minutes = [RZUserDefaults() integerForKey:@"Silicon -> Membership Event Activity Window"];
+
+	if (minutes <= 0) {
+		minutes = 60;
+	}
+
+	return (minutes * 60.0);
+}
+
++ (void)setMembershipEventActivityWindow:(NSTimeInterval)membershipEventActivityWindow
+{
+	NSInteger minutes = (NSInteger)(membershipEventActivityWindow / 60.0);
+
+	[RZUserDefaults() setInteger:MAX(minutes, (NSInteger)1) forKey:@"Silicon -> Membership Event Activity Window"];
+}
+
 + (BOOL)commandReturnSendsMessageAsAction
 {
 	return [RZUserDefaults() boolForKey:@"CommandReturnSendsMessageAsAction"];

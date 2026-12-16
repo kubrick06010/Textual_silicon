@@ -277,6 +277,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, assign) NSTimeInterval chatHistoryReferenceTimeAtConnect;
 @property (nonatomic, assign) NSUInteger chatHistoryBatchProcessingDepth;
 @property (nonatomic, assign) BOOL echoMessageAwaitingMessageTags;
+@property (nonatomic, strong) IRCSpeakerActivityTracker *speakerActivityTracker;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
 @property (nonatomic, copy, nullable) NSString *reclaimMonitoredNickname;
 @property (nonatomic, strong) NSMutableSet<NSString *> *monitoredQueryNicknames;
@@ -383,6 +384,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.reconnectPolicy = [IRCv3ReconnectPolicy new];
 	self.unsentMessageStore = [IRCv3UnsentMessageStore new];
 	self.redactionTracker = [IRCv3RedactionTracker new];
+	self.speakerActivityTracker = [IRCSpeakerActivityTracker new];
 	self.monitoredQueryNicknames = [NSMutableSet set];
 	self.queryOnlineStatusByNickname = [NSMutableDictionary dictionary];
 	self.pendingReplyDraftsByChannelId = [NSMutableDictionary dictionary];
@@ -487,6 +489,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.reconnectPolicy = nil;
 	self.unsentMessageStore = nil;
 	self.redactionTracker = nil;
+	self.speakerActivityTracker = nil;
 	self.reclaimMonitoredNickname = nil;
 	self.monitoredQueryNicknames = nil;
 	self.queryOnlineStatusByNickname = nil;
@@ -1383,6 +1386,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self.reactionTracker clearTarget:channel.name];
 	[self.ownMessageTracker clearTarget:channel.name];
 	[self.redactionTracker clearTarget:channel.name];
+	[self.speakerActivityTracker clearTarget:channel.name];
 	[self.unsentMessageStore removeRecordsForTarget:channel.name];
 	[self _unmonitorNicknameForPrivateMessageQuery:channel];
 	[self clearPendingReplyDraftForChannel:channel];
@@ -3056,6 +3060,34 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self send:@"CHATHISTORY" arguments:request.arguments];
 
 	return YES;
+}
+
+- (BOOL)_shouldShowMembershipEventForNickname:(NSString *)nickname inChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(nickname != nil);
+	NSParameterAssert(channel != nil);
+
+	if ([TPCPreferences showJoinLeave] == NO) {
+		return NO;
+	}
+
+	IRCMembershipEventVisibility visibility = (IRCMembershipEventVisibility)[TPCPreferences membershipEventVisibility];
+
+	if (visibility == IRCMembershipEventVisibilityAll) {
+		return YES;
+	}
+
+	IRCChannel *privateConversation = [self findChannel:nickname];
+
+	BOOL hasOpenPrivateConversation = (privateConversation != nil && privateConversation.isPrivateMessage);
+
+	NSTimeInterval lastSpokeAt = [self.speakerActivityTracker lastActivityForNickname:nickname inTarget:channel.name];
+
+	return IRCShouldShowMembershipEvent(visibility,
+										lastSpokeAt,
+										[NSDate date].timeIntervalSince1970,
+										[TPCPreferences membershipEventActivityWindow],
+										hasOpenPrivateConversation);
 }
 
 - (void)_requestChatHistoryAfterJoiningChannel:(IRCChannel *)channel
@@ -7815,6 +7847,13 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	NSString *sender = m.senderNickname;
 
+	/* Remember who spoke, for "only from active people" membership events. */
+	if (sender.length > 0 && [self nicknameIsMyself:sender] == NO) {
+		[self.speakerActivityTracker recordActivityForNickname:sender
+													  inTarget:channel.name
+														atTime:m.receivedAt.timeIntervalSince1970];
+	}
+
 	BOOL isSelfMessage = NO;
 
 	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityEchoMessage]) {
@@ -8625,7 +8664,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	if (printMessage && myself == NO)
 	{
-		if ([TPCPreferences showJoinLeave] == NO) {
+		if ([self _shouldShowMembershipEventForNickname:sender inChannel:channel] == NO) {
 			printMessage = NO;
 		} else if (channel.config.ignoreGeneralEventMessages) {
 			printMessage = NO;
@@ -8708,7 +8747,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	if (printMessage && myself == NO)
 	{
-		if ([TPCPreferences showJoinLeave] == NO) {
+		if ([self _shouldShowMembershipEventForNickname:sender inChannel:channel] == NO) {
 			printMessage = NO;
 		} else if (channel.config.ignoreGeneralEventMessages) {
 			printMessage = NO;
@@ -8921,7 +8960,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			if (printMessage && myself == NO)
 			{
-				if ([TPCPreferences showJoinLeave] == NO) {
+				if ([self _shouldShowMembershipEventForNickname:sender inChannel:channel] == NO) {
 					printMessage = NO;
 				} else if (channel.config.ignoreGeneralEventMessages) {
 					printMessage = NO;
@@ -9064,6 +9103,9 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		[self postEventToViewController:@"nicknameChanged"];
 	}
 
+	/* Keep "who spoke recently" across the nickname change */
+	[self.speakerActivityTracker renameNickname:oldNickname to:newNickname];
+
 	/* Inform observers */
 	[RZNotificationCenter() postNotificationName:IRCClientUserNicknameChangedNotification
 										  object:self
@@ -9143,7 +9185,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			if (printMessage && myself == NO)
 			{
-				if ([TPCPreferences showJoinLeave] == NO) {
+				if (([self _shouldShowMembershipEventForNickname:oldNickname inChannel:channel] == NO && [self _shouldShowMembershipEventForNickname:newNickname inChannel:channel] == NO)) {
 					printMessage = NO;
 				} else if (channel.config.ignoreGeneralEventMessages) {
 					printMessage = NO;
@@ -17165,6 +17207,7 @@ present_error:
 	[channel renameChannelTo:event.channelName];
 
 	[self.redactionTracker renameTarget:oldChannelName to:event.channelName];
+	[self.speakerActivityTracker renameTarget:oldChannelName to:event.channelName];
 	[self.ownMessageTracker clearTarget:oldChannelName];
 
 	[self updateStoredChannelList];

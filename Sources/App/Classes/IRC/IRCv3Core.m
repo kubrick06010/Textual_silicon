@@ -5409,4 +5409,173 @@ NSString * _Nullable IRCv3NextAwayCommentToRestoreOnDisconnect(BOOL stayAwayEnab
 	return IRCv3AwayMessageToRestoreOnReconnect(YES, YES, pendingAwayComment);
 }
 
+#pragma mark - Membership event visibility (join, part, quit, nick)
+
+NSTimeInterval const IRCMembershipEventDefaultActivityWindow = 3600.0;
+
+BOOL IRCShouldShowMembershipEvent(IRCMembershipEventVisibility visibility,
+								  NSTimeInterval lastSpokeAt,
+								  NSTimeInterval now,
+								  NSTimeInterval activityWindow,
+								  BOOL hasOpenPrivateConversation)
+{
+	switch (visibility) {
+		case IRCMembershipEventVisibilityAll:
+			return YES;
+		case IRCMembershipEventVisibilityNone:
+			return NO;
+		case IRCMembershipEventVisibilityActivePeople:
+			break;
+	}
+
+	if (hasOpenPrivateConversation) {
+		return YES;
+	}
+
+	if (lastSpokeAt <= 0.0) {
+		return NO;
+	}
+
+	NSTimeInterval window = (activityWindow > 0.0 ? activityWindow : IRCMembershipEventDefaultActivityWindow);
+
+	return ((now - lastSpokeAt) <= window);
+}
+
+NSUInteger const IRCSpeakerActivityTrackerDefaultCapacityPerTarget = 512;
+
+@interface IRCSpeakerActivityTracker ()
+@property (nonatomic, assign) NSUInteger capacity;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSNumber *> *> *activityByTarget;
+@end
+
+@implementation IRCSpeakerActivityTracker
+
+- (instancetype)init
+{
+	return [self initWithCapacityPerTarget:IRCSpeakerActivityTrackerDefaultCapacityPerTarget];
+}
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacity
+{
+	if ((self = [super init])) {
+		self.capacity = MAX(capacity, (NSUInteger)1);
+		self.activityByTarget = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+- (void)recordActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName atTime:(NSTimeInterval)time
+{
+	NSParameterAssert(nickname != nil);
+	NSParameterAssert(targetName != nil);
+
+	if (nickname.length == 0 || targetName.length == 0) {
+		return;
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+	NSString *nicknameKey = nickname.lowercaseString;
+
+	@synchronized (self) {
+		NSMutableDictionary<NSString *, NSNumber *> *activity = self.activityByTarget[targetKey];
+
+		if (activity == nil) {
+			activity = [NSMutableDictionary dictionary];
+
+			self.activityByTarget[targetKey] = activity;
+		}
+
+		activity[nicknameKey] = @(time);
+
+		/* Drop the least recently active people beyond capacity. */
+		if (activity.count > self.capacity) {
+			NSArray<NSString *> *byAge = [activity keysSortedByValueUsingSelector:@selector(compare:)];
+			NSUInteger excess = (activity.count - self.capacity);
+
+			[activity removeObjectsForKeys:[byAge subarrayWithRange:NSMakeRange(0, excess)]];
+		}
+	}
+}
+
+- (NSTimeInterval)lastActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName
+{
+	NSParameterAssert(nickname != nil);
+	NSParameterAssert(targetName != nil);
+
+	@synchronized (self) {
+		return [self.activityByTarget[targetName.lowercaseString][nickname.lowercaseString] doubleValue];
+	}
+}
+
+- (void)renameNickname:(NSString *)oldNickname to:(NSString *)newNickname
+{
+	NSParameterAssert(oldNickname != nil);
+	NSParameterAssert(newNickname != nil);
+
+	NSString *oldKey = oldNickname.lowercaseString;
+	NSString *newKey = newNickname.lowercaseString;
+
+	if ([oldKey isEqualToString:newKey]) {
+		return;
+	}
+
+	@synchronized (self) {
+		for (NSMutableDictionary<NSString *, NSNumber *> *activity in self.activityByTarget.allValues) {
+			NSNumber *time = activity[oldKey];
+
+			if (time == nil) {
+				continue;
+			}
+
+			[activity removeObjectForKey:oldKey];
+
+			if ([activity[newKey] doubleValue] < time.doubleValue) {
+				activity[newKey] = time;
+			}
+		}
+	}
+}
+
+- (void)renameTarget:(NSString *)oldTargetName to:(NSString *)newTargetName
+{
+	NSParameterAssert(oldTargetName != nil);
+	NSParameterAssert(newTargetName != nil);
+
+	NSString *oldKey = oldTargetName.lowercaseString;
+	NSString *newKey = newTargetName.lowercaseString;
+
+	if ([oldKey isEqualToString:newKey]) {
+		return;
+	}
+
+	@synchronized (self) {
+		NSMutableDictionary *activity = self.activityByTarget[oldKey];
+
+		[self.activityByTarget removeObjectForKey:oldKey];
+
+		if (activity != nil) {
+			self.activityByTarget[newKey] = activity;
+		}
+	}
+}
+
+- (void)clearTarget:(NSString *)targetName
+{
+	NSParameterAssert(targetName != nil);
+
+	@synchronized (self) {
+		[self.activityByTarget removeObjectForKey:targetName.lowercaseString];
+	}
+}
+
+- (void)resetAll
+{
+	@synchronized (self) {
+		[self.activityByTarget removeAllObjects];
+	}
+}
+
+@end
+
 NS_ASSUME_NONNULL_END

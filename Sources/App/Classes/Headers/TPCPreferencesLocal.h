@@ -214,6 +214,13 @@ typedef NS_ENUM(NSUInteger, TVCLogMessagePresentationStyle) {
 + (TVCLogMessagePresentationStyle)messagePresentationStyle;
 + (BOOL)showInlineMedia;
 + (BOOL)showJoinLeave;
+
+/* Which join, part, quit and nickname messages to show when showJoinLeave is on.
+ Values match IRCMembershipEventVisibility (0 = all, 1 = only people active recently). */
++ (NSUInteger)membershipEventVisibility;
++ (void)setMembershipEventVisibility:(NSUInteger)membershipEventVisibility;
++ (NSTimeInterval)membershipEventActivityWindow; // seconds
++ (void)setMembershipEventActivityWindow:(NSTimeInterval)membershipEventActivityWindow;
 + (BOOL)displayServerMOTD;
 + (BOOL)rightToLeftFormatting;
 + (BOOL)removeAllFormatting;

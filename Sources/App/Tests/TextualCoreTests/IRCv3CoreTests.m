@@ -1301,4 +1301,48 @@
 	XCTAssertEqualObjects(request.arguments, (@[@"LATEST", @"#ergo", @"*", @"50"]));
 }
 
+#pragma mark - Block 8: membership event visibility
+
+- (void)testMembershipEventVisibility
+{
+	NSTimeInterval now = 10000.0;
+
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityAll, 0, now, 3600, NO));
+	XCTAssertFalse(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityNone, now - 1, now, 3600, YES));
+
+	XCTAssertFalse(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, 0, now, 3600, NO));
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 60, now, 3600, NO));
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 3600, now, 3600, NO));
+	XCTAssertFalse(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 3601, now, 3600, NO));
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, 0, now, 3600, YES));
+
+	/* Window 0 falls back to the default hour */
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 1800, now, 0, NO));
+}
+
+- (void)testSpeakerActivityTracker
+{
+	IRCSpeakerActivityTracker *tracker = [[IRCSpeakerActivityTracker alloc] initWithCapacityPerTarget:2];
+
+	[tracker recordActivityForNickname:@"Ana" inTarget:@"#Madrid" atTime:100];
+	[tracker recordActivityForNickname:@"bob" inTarget:@"#madrid" atTime:200];
+	XCTAssertEqual([tracker lastActivityForNickname:@"ANA" inTarget:@"#madrid"], 100.0);
+	XCTAssertEqual([tracker lastActivityForNickname:@"carol" inTarget:@"#madrid"], 0.0);
+
+	/* Capacity 2: the least recently active (Ana) is dropped */
+	[tracker recordActivityForNickname:@"carol" inTarget:@"#madrid" atTime:300];
+	XCTAssertEqual([tracker lastActivityForNickname:@"ana" inTarget:@"#madrid"], 0.0);
+	XCTAssertEqual([tracker lastActivityForNickname:@"bob" inTarget:@"#madrid"], 200.0);
+
+	[tracker renameNickname:@"bob" to:@"Bobby"];
+	XCTAssertEqual([tracker lastActivityForNickname:@"bob" inTarget:@"#madrid"], 0.0);
+	XCTAssertEqual([tracker lastActivityForNickname:@"bobby" inTarget:@"#madrid"], 200.0);
+
+	[tracker renameTarget:@"#madrid" to:@"#madrid2"];
+	XCTAssertEqual([tracker lastActivityForNickname:@"carol" inTarget:@"#madrid2"], 300.0);
+
+	[tracker clearTarget:@"#madrid2"];
+	XCTAssertEqual([tracker lastActivityForNickname:@"carol" inTarget:@"#madrid2"], 0.0);
+}
+
 @end

@@ -118,6 +118,10 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
 - **`UTF8ONLY`:** on servers advertising `UTF8ONLY`, Textual Silicon always sends and reads UTF-8 on that connection, regardless of the encoding chosen in Server Properties, and says so once in the server console.
 - **Per-server capability exclusions:** use `/cap ignore <capability>`, `/cap unignore <capability>`, and `/cap ignored` to exclude specific IRCv3 capabilities on an individual server (persisted per server configuration; applied on reconnect).
 
+## Join and leave messages
+
+In busy channels, **Preferences › Advanced › Join and Leave Messages** can show join, part, quit and nickname messages **only from people active recently** (who spoke in the last 15 minutes, hour or day). People you have a private conversation open with are always shown, hidden events still update the member list, and kicks and mode changes are not affected. The existing switches to hide all of them (in Style, or per channel in Channel Properties) keep working.
+
 ## Reliability and macOS productivity
 
 - **Wake-aware reconnection and backoff:** automatic reconnection uses progressive exponential backoff (20 s up to 5 minutes), defers timers that fire while your Mac is sleeping until ~8 seconds after wake, and stops automatically on fatal authentication rejections or server bans (`464`, `465`, `902`, K-line/G-line/flood errors) until you manually reconnect.
