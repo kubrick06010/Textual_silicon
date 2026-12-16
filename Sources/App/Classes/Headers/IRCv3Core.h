@@ -228,6 +228,11 @@ FOUNDATION_EXPORT NSUInteger const IRCv3ChatHistoryDefaultLimit;
 FOUNDATION_EXPORT NSUInteger IRCv3ClampChatHistoryLimit(NSUInteger requestedLimit, NSUInteger serverMaxLimit);
 FOUNDATION_EXPORT NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable messageIdentifier, NSDate * _Nullable timestamp);
 
+/* Reference for the CHATHISTORY LATEST sent after joining a channel. When the channel already
+ shows messages from a previous session and the last server time (Unix seconds) is known, only
+ what was missed since then is requested ("timestamp=…"); otherwise the latest messages ("*"). */
+FOUNDATION_EXPORT NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessionMessages, NSTimeInterval lastSeenServerTime);
+
 @interface IRCv3ChatHistoryRequest : NSObject
 @property (readonly, copy) NSString *subcommand;
 @property (readonly, copy, nullable) NSString *target;

@@ -274,6 +274,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, copy, nullable) NSString *pendingRegistrationAccountName;
 @property (nonatomic, copy, nullable) NSString *pendingRegistrationPassword;
 @property (nonatomic, assign) BOOL utf8OnlyNoticeShown;
+@property (nonatomic, assign) NSTimeInterval chatHistoryReferenceTimeAtConnect;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
 @property (nonatomic, copy, nullable) NSString *reclaimMonitoredNickname;
 @property (nonatomic, strong) NSMutableSet<NSString *> *monitoredQueryNicknames;
@@ -3053,6 +3054,37 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self send:@"CHATHISTORY" arguments:request.arguments];
 
 	return YES;
+}
+
+- (void)_requestChatHistoryAfterJoiningChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (channel.isChannel == NO ||
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityChatHistory] == NO)
+	{
+		return;
+	}
+
+	/* ZNC / plan.io playback already replays what was missed. */
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPlayback]) {
+		return;
+	}
+
+	BOOL hasPreviousSessionMessages = (channel.viewController.newestLineNumberFromPreviousSession != nil);
+
+	NSString *reference = IRCv3ChatHistoryJoinReference(hasPreviousSessionMessages, self.chatHistoryReferenceTimeAtConnect);
+
+	IRCv3ChatHistoryRequest *request = [IRCv3ChatHistoryRequest latestRequestForTarget:channel.name
+																			 reference:reference
+																				 limit:IRCv3ChatHistoryDefaultLimit
+																		serverMaxLimit:self.supportInfo.maximumChatHistoryLimit];
+
+	if (request == nil) {
+		return;
+	}
+
+	[self requestChatHistory:request completion:nil];
 }
 
 - (BOOL)requestChatHistoryLatestForTarget:(NSString *)target
@@ -11033,6 +11065,10 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	[self stopRetryTimer];
 
+	/* Remember the last server time of the previous session before messages
+	 of this one advance it; channels use it to request only missed history. */
+	self.chatHistoryReferenceTimeAtConnect = self.lastMessageServerTime;
+
 	/* Manage properties */
 	self.isLoggedIn = YES;
 	[self.reconnectPolicy resetForSuccessfulConnection];
@@ -12124,6 +12160,9 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			}
 
 			channel.channelNamesReceived = YES;
+
+			/* IRCv3 draft/chathistory: fetch what was missed (or the latest messages) */
+			[self _requestChatHistoryAfterJoiningChannel:channel];
 
 			/* We have to wait until names are processed before populating
 			 defaults for a channel so that we are certain there is actually

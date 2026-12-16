@@ -1392,6 +1392,15 @@ NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable messageIdentifier
 	return @"*";
 }
 
+NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessionMessages, NSTimeInterval lastSeenServerTime)
+{
+	if (hasPreviousSessionMessages == NO || lastSeenServerTime <= 0.0) {
+		return @"*";
+	}
+
+	return IRCv3ChatHistoryReferenceString(nil, [NSDate dateWithTimeIntervalSince1970:lastSeenServerTime]);
+}
+
 @interface IRCv3ChatHistoryRequest ()
 @property (nonatomic, copy, readwrite) NSString *subcommand;
 @property (nonatomic, copy, readwrite, nullable) NSString *target;

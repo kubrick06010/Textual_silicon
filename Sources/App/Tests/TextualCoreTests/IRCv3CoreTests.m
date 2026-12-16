@@ -1281,4 +1281,24 @@
 	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, NO, NO, @"Lunch", @"bad\r\n"));
 }
 
+#pragma mark - Block 8: chat history on join
+
+- (void)testChatHistoryJoinReference
+{
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(NO, 0), @"*");
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(NO, 1797384000), @"*");
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(YES, 0), @"*");
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(YES, -5), @"*");
+
+	/* 2026-12-16T00:00:00Z */
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(YES, 1797379200), @"timestamp=2026-12-16T00:00:00.000Z");
+
+	IRCv3ChatHistoryRequest *request =
+	[IRCv3ChatHistoryRequest latestRequestForTarget:@"#ergo"
+										  reference:IRCv3ChatHistoryJoinReference(NO, 0)
+											  limit:IRCv3ChatHistoryDefaultLimit
+									 serverMaxLimit:0];
+	XCTAssertEqualObjects(request.arguments, (@[@"LATEST", @"#ergo", @"*", @"50"]));
+}
+
 @end
