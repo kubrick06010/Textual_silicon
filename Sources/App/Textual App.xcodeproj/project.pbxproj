@@ -57,6 +57,9 @@
 		F30000000000000000000001 /* IRCv3Core.m in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000004 /* IRCv3Core.m */; };
 		F30000000000000000000003 /* IRCv3Core.m in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000004 /* IRCv3Core.m */; };
 		F30000000000000000000002 /* IRCv3CoreTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000006 /* IRCv3CoreTests.m */; };
+		F60000000000000000000001 /* IRCFishKeyStore.m in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000004 /* IRCFishKeyStore.m */; };
+		F60000000000000000000003 /* IRCFishKeyStore.m in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000004 /* IRCFishKeyStore.m */; };
+		F60000000000000000000002 /* IRCFishKeyStoreTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000006 /* IRCFishKeyStoreTests.m */; };
 		F40000000000000000000001 /* IRCFishCipher.m in Sources */ = {isa = PBXBuildFile; fileRef = F40000000000000000000004 /* IRCFishCipher.m */; };
 		F40000000000000000000003 /* IRCFishCipher.m in Sources */ = {isa = PBXBuildFile; fileRef = F40000000000000000000004 /* IRCFishCipher.m */; };
 		F40000000000000000000002 /* IRCFishCipherTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F40000000000000000000006 /* IRCFishCipherTests.m */; };
@@ -1475,6 +1478,9 @@
 		F30000000000000000000004 /* IRCv3Core.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = IRCv3Core.m; sourceTree = "<group>"; };
 		F30000000000000000000005 /* IRCv3Core.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = IRCv3Core.h; sourceTree = "<group>"; };
 		F30000000000000000000006 /* IRCv3CoreTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = IRCv3CoreTests.m; sourceTree = "<group>"; };
+		F60000000000000000000004 /* IRCFishKeyStore.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = IRCFishKeyStore.m; sourceTree = "<group>"; };
+		F60000000000000000000005 /* IRCFishKeyStore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = IRCFishKeyStore.h; sourceTree = "<group>"; };
+		F60000000000000000000006 /* IRCFishKeyStoreTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = IRCFishKeyStoreTests.m; sourceTree = "<group>"; };
 		F40000000000000000000004 /* IRCFishCipher.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = IRCFishCipher.m; sourceTree = "<group>"; };
 		F40000000000000000000005 /* IRCFishCipher.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = IRCFishCipher.h; sourceTree = "<group>"; };
 		F40000000000000000000006 /* IRCFishCipherTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = IRCFishCipherTests.m; sourceTree = "<group>"; };
@@ -2474,6 +2480,7 @@
 			isa = PBXGroup;
 			children = (
 				F30000000000000000000004 /* IRCv3Core.m */,
+				F60000000000000000000004 /* IRCFishKeyStore.m */,
 				F40000000000000000000004 /* IRCFishCipher.m */,
 				F50000000000000000000004 /* IRCFishKeyExchange.m */,
 				A90000000000000000000004 /* IRCMonitorReply.m */,
@@ -2608,6 +2615,7 @@
 			isa = PBXGroup;
 			children = (
 				F30000000000000000000005 /* IRCv3Core.h */,
+				F60000000000000000000005 /* IRCFishKeyStore.h */,
 				F40000000000000000000005 /* IRCFishCipher.h */,
 				F50000000000000000000005 /* IRCFishKeyExchange.h */,
 				A90000000000000000000005 /* IRCMonitorReply.h */,
@@ -3638,6 +3646,7 @@
 			isa = PBXGroup;
 			children = (
 				F30000000000000000000006 /* IRCv3CoreTests.m */,
+				F60000000000000000000006 /* IRCFishKeyStoreTests.m */,
 				F40000000000000000000006 /* IRCFishCipherTests.m */,
 				F50000000000000000000006 /* IRCFishKeyExchangeTests.m */,
 				F10000000000000000000006 /* IRCTypingTrackerTests.m */,
@@ -4782,6 +4791,7 @@
 				F10000000000000000000002 /* IRCTypingTrackerTests.m in Sources */,
 				F20000000000000000000002 /* TVCLogViewPoolPolicyTests.m in Sources */,
 				F30000000000000000000002 /* IRCv3CoreTests.m in Sources */,
+				F60000000000000000000002 /* IRCFishKeyStoreTests.m in Sources */,
 				F40000000000000000000002 /* IRCFishCipherTests.m in Sources */,
 				F50000000000000000000002 /* IRCFishKeyExchangeTests.m in Sources */,
 				A60000000000000000000001 /* IRCConnectionEncodingTests.m in Sources */,
@@ -4878,6 +4888,7 @@
 				F10000000000000000000001 /* IRCTypingTracker.m in Sources */,
 				F20000000000000000000001 /* TVCLogViewPoolPolicy.m in Sources */,
 				F30000000000000000000001 /* IRCv3Core.m in Sources */,
+				F60000000000000000000001 /* IRCFishKeyStore.m in Sources */,
 				F40000000000000000000001 /* IRCFishCipher.m in Sources */,
 				F50000000000000000000001 /* IRCFishKeyExchange.m in Sources */,
 				4C06E5C920EC553A0055D09A /* IRCClientConfig.m in Sources */,
@@ -5004,6 +5015,7 @@
 				F10000000000000000000003 /* IRCTypingTracker.m in Sources */,
 				F20000000000000000000003 /* TVCLogViewPoolPolicy.m in Sources */,
 				F30000000000000000000003 /* IRCv3Core.m in Sources */,
+				F60000000000000000000003 /* IRCFishKeyStore.m in Sources */,
 				F40000000000000000000003 /* IRCFishCipher.m in Sources */,
 				F50000000000000000000003 /* IRCFishKeyExchange.m in Sources */,
 				4C06E63820EC55B90055D09A /* TXAppearance.m in Sources */,
