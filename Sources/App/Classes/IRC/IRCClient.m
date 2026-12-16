@@ -8093,19 +8093,23 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		}
 	}
 
-	/* FiSH DH1080 key exchange messages are handled, not shown. */
+	/* FiSH DH1080 key exchange messages are handled, not shown
+	 (including our own, when echo-message sends them back). */
 	if (lineType == TVCLogLineTypeNotice &&
 		m.senderIsServer == NO &&
-		[text hasPrefix:@"DH1080_"] &&
-		[self nicknameIsMyself:target] &&
-		[self _fishReceiveKeyExchangeText:text from:m.senderNickname])
+		[text hasPrefix:@"DH1080_"])
 	{
-		return;
+		if ([self nicknameIsMyself:m.senderNickname]) {
+			return;
+		}
+
+		if ([self nicknameIsMyself:target] && [self _fishReceiveKeyExchangeText:text from:m.senderNickname]) {
+			return;
+		}
 	}
 
-	/* Even though OTR doesn't allow channel decryption, we still wrap everything
-	 in a decryption block because Blowfish plugin may swizzle the logic.
-	 That plugin does support channel decryption. */
+	/* Everything goes through the decryption block: OTR only applies to
+	 private messages, but FiSH also decrypts channel messages. */
 	BOOL performDecryption = YES;
 
 	TLOEncryptionManagerEncodingDecodingCallbackBlock decryptionBlock = nil;
