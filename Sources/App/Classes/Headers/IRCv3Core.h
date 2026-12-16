@@ -716,6 +716,10 @@ FOUNDATION_EXPORT NSString * _Nullable IRCv3RedactCommandLine(NSString *target,
 															  NSString *messageIdentifier,
 															  NSString * _Nullable reason);
 
+/* What to tell the user when the server refuses a REDACT ("FAIL REDACT <code>"),
+ instead of the raw reply. Unknown codes fall back to the server's own text. */
+FOUNDATION_EXPORT NSString *IRCv3RedactFailureDescription(NSString *code, NSString * _Nullable serverDescription);
+
 /* "Message deleted by bob" when the redactor is the author (or unknown author),
  "Message removed by ana" otherwise, plus ". Reason: …" when a reason is present. */
 FOUNDATION_EXPORT NSString *IRCv3RedactionPlaceholderText(NSString * _Nullable redactedBy,

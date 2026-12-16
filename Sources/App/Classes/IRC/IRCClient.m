@@ -9659,7 +9659,15 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		}
 	}
 
-	[self print:[reply formattedDisplayString]
+	/* A refused deletion is explained in words, not shown as the raw reply
+	 with its code and message id. */
+	NSString *displayString = [reply formattedDisplayString];
+
+	if (reply.type == IRCv3StandardReplyTypeFail && [reply.command isEqualToStringIgnoringCase:@"REDACT"]) {
+		displayString = TXLocalizationNotNeeded(IRCv3RedactFailureDescription(reply.code, reply.descriptionText));
+	}
+
+	[self print:displayString
 			 by:nil
 	  inChannel:targetChannel
 		 asType:TVCLogLineTypeDebug

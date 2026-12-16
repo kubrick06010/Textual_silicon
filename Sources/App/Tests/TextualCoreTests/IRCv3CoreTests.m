@@ -1185,6 +1185,18 @@
 	XCTAssertEqualObjects(IRCv3RedactionPlaceholderText(nil, nil, nil), @"Message deleted");
 }
 
+- (void)testRedactFailureDescription
+{
+	XCTAssertTrue([IRCv3RedactFailureDescription(@"REDACT_FORBIDDEN", @"You are not authorized to delete this message") hasPrefix:@"The message was not deleted: the server does not allow you to delete it."]);
+	XCTAssertTrue([IRCv3RedactFailureDescription(@"redact_window_expired", nil) containsString:@"too old"]);
+	XCTAssertTrue([IRCv3RedactFailureDescription(@"UNKNOWN_MSGID", nil) containsString:@"no longer knows"]);
+	XCTAssertTrue([IRCv3RedactFailureDescription(@"INVALID_TARGET", nil) containsString:@"cannot be deleted in this conversation"]);
+
+	/* Unknown codes keep the server's text; never the raw code or message id. */
+	XCTAssertEqualObjects(IRCv3RedactFailureDescription(@"SOMETHING_NEW", @" Try later "), @"The message was not deleted: Try later");
+	XCTAssertEqualObjects(IRCv3RedactFailureDescription(@"SOMETHING_NEW", nil), @"The message was not deleted.");
+}
+
 - (void)testRedactionTrackerBoundsAndRename
 {
 	IRCv3RedactionTracker *tracker = [[IRCv3RedactionTracker alloc] initWithCapacityPerTarget:2];

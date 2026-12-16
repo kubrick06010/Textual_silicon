@@ -4991,6 +4991,29 @@ NSString * _Nullable IRCv3AvatarDataURIForData(NSData * _Nullable data)
 
 @end
 
+NSString *IRCv3RedactFailureDescription(NSString *code, NSString * _Nullable serverDescription)
+{
+	NSString *upperCode = code.uppercaseString;
+
+	if ([upperCode isEqualToString:@"REDACT_FORBIDDEN"]) {
+		return @"The message was not deleted: the server does not allow you to delete it. Servers usually let you delete your own messages only while logged in to your account, and operators delete others' messages.";
+	} else if ([upperCode isEqualToString:@"REDACT_WINDOW_EXPIRED"]) {
+		return @"The message was not deleted: it is too old for this server to allow deleting it.";
+	} else if ([upperCode isEqualToString:@"UNKNOWN_MSGID"]) {
+		return @"The message was not deleted: the server no longer knows that message.";
+	} else if ([upperCode isEqualToString:@"INVALID_TARGET"]) {
+		return @"The message was not deleted: messages cannot be deleted in this conversation.";
+	}
+
+	NSString *trimmed = [serverDescription stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if (trimmed.length > 0) {
+		return [@"The message was not deleted: " stringByAppendingString:trimmed];
+	}
+
+	return @"The message was not deleted.";
+}
+
 NSString * _Nullable IRCv3RedactCommandLine(NSString *target, NSString *messageIdentifier, NSString * _Nullable reason)
 {
 	NSCParameterAssert(target != nil);
