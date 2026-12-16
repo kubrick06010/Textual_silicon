@@ -6843,7 +6843,14 @@ completionBlock:completionBlock];
 
 		if (isServerHistory) {
 			rendererAttributesMutable[TVCLogRendererConfigurationServerHistoryAttribute] = @(YES);
+
+			/* Replayed history is never a new mention. */
+			[rendererAttributesMutable removeObjectForKey:TVCLogRendererConfigurationForceHighlightAttribute];
 		}
+	}
+
+	if (isServerHistory) {
+		matchKeywords = nil;
 	}
 
 	NSDictionary<NSString *, id> *rendererAttributes = [rendererAttributesMutable copy];
@@ -10221,6 +10228,49 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	return [messages copy];
 }
 
+/* Events and HistServ lines replayed by chathistory are only printed (dimmed, as
+ history), never applied to the member list nor shown as messages. Returns YES if
+ the message was handled here. */
+- (BOOL)_processChatHistoryReplayedMessage:(IRCMessage *)message inChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(message != nil);
+	NSParameterAssert(channel != nil);
+
+	NSString *command = message.command;
+
+	if (([command isEqualToString:@"PRIVMSG"] || [command isEqualToString:@"NOTICE"]) &&
+		IRCv3ChatHistoryIsHistServMessage(message.senderNickname))
+	{
+		NSString *text = [message paramAt:(message.paramsCount - 1)];
+
+		if (text.length > 0) {
+			[self print:text
+					 by:nil
+			  inChannel:channel
+				 asType:TVCLogLineTypeDebug
+				command:TVCLogLineDefaultCommandValue
+			 receivedAt:message.receivedAt];
+		}
+
+		return YES;
+	}
+
+	NSArray<NSString *> *eventParameters = IRCv3ChatHistoryEventParameters(command, message.params, channel.name);
+
+	if (eventParameters == nil) {
+		return NO;
+	}
+
+	IRCMessageMutable *printOnlyMessage = [message mutableCopy];
+
+	printOnlyMessage.params = eventParameters;
+	printOnlyMessage.isPrintOnlyMessage = YES;
+
+	[self processIncomingMessage:[printOnlyMessage copy]];
+
+	return YES;
+}
+
 /* The channel a chathistory batch replays into, when it carries at least one message. */
 - (nullable IRCChannel *)_channelForChatHistoryBatchMessage:(IRCMessageBatchMessage *)batchMessage
 {
@@ -10244,9 +10294,15 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
 			carriesMessages = YES;
 		} else if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
-			NSString *command = ((IRCMessage *)queuedEntry).command;
+			IRCMessage *queuedMessage = (IRCMessage *)queuedEntry;
 
-			if ([command isEqualToString:@"PRIVMSG"] || [command isEqualToString:@"NOTICE"]) {
+			NSString *command = queuedMessage.command;
+
+			/* Replayed events (draft/event-playback) count too: they must be
+			 printed as history and never applied to the member list. */
+			if ([command isEqualToString:@"PRIVMSG"] || [command isEqualToString:@"NOTICE"] ||
+				IRCv3ChatHistoryEventParameters(command, queuedMessage.params, targetName) != nil)
+			{
 				carriesMessages = YES;
 			}
 		}
@@ -10398,6 +10454,10 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 		for (id queuedEntry in queuedEntries) {
 			if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
+				if (historyChannel && [self _processChatHistoryReplayedMessage:queuedEntry inChannel:historyChannel]) {
+					continue;
+				}
+
 				[self processIncomingMessage:queuedEntry];
 			} else if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
 				[self recursivelyProcessBatchMessage:queuedEntry depth:(recursionDepth + 1)];
@@ -10600,6 +10660,12 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			break;
 		}
+		case ClientIRCv3SupportedCapabilityEventPlayback:
+		{
+			stringValue = @"event-playback";
+
+			break;
+		}
 		case ClientIRCv3SupportedCapabilityMessageTags:
 		{
 			stringValue = @"message-tags";
@@ -10772,6 +10838,10 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			   [capabilityString isEqualToStringIgnoringCase:@"pre-away"])
 	{
 		return ClientIRCv3SupportedCapabilityPreAway;
+	} else if ([capabilityString isEqualToStringIgnoringCase:@"draft/event-playback"] ||
+			   [capabilityString isEqualToStringIgnoringCase:@"event-playback"])
+	{
+		return ClientIRCv3SupportedCapabilityEventPlayback;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"message-tags"]) {
 		return ClientIRCv3SupportedCapabilityMessageTags;
 	} else if ([capabilityString isEqualToStringIgnoringCase:@"labeled-response"]) {
@@ -10844,6 +10914,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	appendValue(ClientIRCv3SupportedCapabilityMetadata);
 	appendValue(ClientIRCv3SupportedCapabilityChannelRename);
 	appendValue(ClientIRCv3SupportedCapabilityPreAway);
+	appendValue(ClientIRCv3SupportedCapabilityEventPlayback);
 	appendValue(ClientIRCv3SupportedCapabilityMultiline);
 	appendValue(ClientIRCv3SupportedCapabilityMultiPrefix);
 	appendValue(ClientIRCv3SupportedCapabilityPlayback);
@@ -10942,6 +11013,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	 [capabilityString isEqualToStringIgnoringCase:@"chghost"]					||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/chathistory"]		||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/channel-rename"]		||
+	 [capabilityString isEqualToStringIgnoringCase:@"draft/event-playback"]		||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/message-redaction"]	||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/metadata-2"]			||
 	 [capabilityString isEqualToStringIgnoringCase:@"draft/multiline"]			||
