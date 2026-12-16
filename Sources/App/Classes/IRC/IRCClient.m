@@ -274,6 +274,10 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, copy, nullable) NSString *pendingRegistrationAccountName;
 @property (nonatomic, copy, nullable) NSString *pendingRegistrationPassword;
 @property (nonatomic, assign) BOOL utf8OnlyNoticeShown;
+@property (nonatomic, assign) NSTimeInterval chatHistoryReferenceTimeAtConnect;
+@property (nonatomic, assign) NSUInteger chatHistoryBatchProcessingDepth;
+@property (nonatomic, assign) BOOL echoMessageAwaitingMessageTags;
+@property (nonatomic, strong) IRCSpeakerActivityTracker *speakerActivityTracker;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
 @property (nonatomic, copy, nullable) NSString *reclaimMonitoredNickname;
 @property (nonatomic, strong) NSMutableSet<NSString *> *monitoredQueryNicknames;
@@ -380,6 +384,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.reconnectPolicy = [IRCv3ReconnectPolicy new];
 	self.unsentMessageStore = [IRCv3UnsentMessageStore new];
 	self.redactionTracker = [IRCv3RedactionTracker new];
+	self.speakerActivityTracker = [IRCSpeakerActivityTracker new];
 	self.monitoredQueryNicknames = [NSMutableSet set];
 	self.queryOnlineStatusByNickname = [NSMutableDictionary dictionary];
 	self.pendingReplyDraftsByChannelId = [NSMutableDictionary dictionary];
@@ -484,6 +489,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	self.reconnectPolicy = nil;
 	self.unsentMessageStore = nil;
 	self.redactionTracker = nil;
+	self.speakerActivityTracker = nil;
 	self.reclaimMonitoredNickname = nil;
 	self.monitoredQueryNicknames = nil;
 	self.queryOnlineStatusByNickname = nil;
@@ -1380,6 +1386,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self.reactionTracker clearTarget:channel.name];
 	[self.ownMessageTracker clearTarget:channel.name];
 	[self.redactionTracker clearTarget:channel.name];
+	[self.speakerActivityTracker clearTarget:channel.name];
 	[self.unsentMessageStore removeRecordsForTarget:channel.name];
 	[self _unmonitorNicknameForPrivateMessageQuery:channel];
 	[self clearPendingReplyDraftForChannel:channel];
@@ -2062,6 +2069,35 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[[TXSharedApplication sharedSpeechSynthesizer] speak:notification];
 }
 
+- (void)_recordMentionForEvent:(TXNotificationType)eventType target:(nullable IRCChannel *)target nickname:(nullable NSString *)nickname text:(nullable NSString *)text
+{
+	if (target == nil || nickname.length == 0 || text.length == 0 || [self nicknameIsMyself:nickname]) {
+		return;
+	}
+
+	BOOL isHighlight = (eventType == TXNotificationTypeHighlight);
+	BOOL isPrivateMessage = ((eventType == TXNotificationTypeNewPrivateMessage || eventType == TXNotificationTypePrivateMessage) && target.isPrivateMessage);
+
+	if (isHighlight == NO && isPrivateMessage == NO) {
+		return;
+	}
+
+	IRCMentionStore *store = [IRCMentionStore sharedStore];
+
+	[store recordMentionFromSender:nickname
+				  clientIdentifier:self.uniqueIdentifier
+					   serverLabel:self.networkNameAlt
+						targetName:target.name
+			 isPrivateConversation:target.isPrivateMessage
+							  text:text
+							  date:[NSDate date]];
+
+	/* Already reading that conversation. */
+	if (mainWindow().selectedChannel == target && mainWindow().isKeyWindow) {
+		[store markReadForClientIdentifier:self.uniqueIdentifier targetName:target.name];
+	}
+}
+
 - (BOOL)notifyText:(TXNotificationType)eventType lineType:(TVCLogLineType)lineType target:(IRCChannel *)target nickname:(NSString *)nickname text:(NSString *)text
 {
 	return [self notifyEvent:eventType lineType:lineType target:target nickname:nickname text:text userInfo:nil];
@@ -2109,6 +2145,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	if (policyResult == TXNotificationEventPolicyResultDrop) {
 		return NO;
 	}
+
+	/* Window › Mentions… collects highlights and private messages from every server. */
+	[self _recordMentionForEvent:eventType target:target nickname:nickname text:text];
 
 	if (policyResult == TXNotificationEventPolicyResultHandled) {
 		return YES;
@@ -3053,6 +3092,65 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[self send:@"CHATHISTORY" arguments:request.arguments];
 
 	return YES;
+}
+
+- (BOOL)_shouldShowMembershipEventForNickname:(NSString *)nickname inChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(nickname != nil);
+	NSParameterAssert(channel != nil);
+
+	if ([TPCPreferences showJoinLeave] == NO) {
+		return NO;
+	}
+
+	IRCMembershipEventVisibility visibility = (IRCMembershipEventVisibility)[TPCPreferences membershipEventVisibility];
+
+	if (visibility == IRCMembershipEventVisibilityAll) {
+		return YES;
+	}
+
+	IRCChannel *privateConversation = [self findChannel:nickname];
+
+	BOOL hasOpenPrivateConversation = (privateConversation != nil && privateConversation.isPrivateMessage);
+
+	NSTimeInterval lastSpokeAt = [self.speakerActivityTracker lastActivityForNickname:nickname inTarget:channel.name];
+
+	return IRCShouldShowMembershipEvent(visibility,
+										lastSpokeAt,
+										[NSDate date].timeIntervalSince1970,
+										[TPCPreferences membershipEventActivityWindow],
+										hasOpenPrivateConversation);
+}
+
+- (void)_requestChatHistoryAfterJoiningChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (channel.isChannel == NO ||
+		[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityChatHistory] == NO)
+	{
+		return;
+	}
+
+	/* ZNC / plan.io playback already replays what was missed. */
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityPlayback]) {
+		return;
+	}
+
+	BOOL hasPreviousSessionMessages = (channel.viewController.newestLineNumberFromPreviousSession != nil);
+
+	NSString *reference = IRCv3ChatHistoryJoinReference(hasPreviousSessionMessages, self.chatHistoryReferenceTimeAtConnect);
+
+	IRCv3ChatHistoryRequest *request = [IRCv3ChatHistoryRequest latestRequestForTarget:channel.name
+																			 reference:reference
+																				 limit:IRCv3ChatHistoryDefaultLimit
+																		serverMaxLimit:self.supportInfo.maximumChatHistoryLimit];
+
+	if (request == nil) {
+		return;
+	}
+
+	[self requestChatHistory:request completion:nil];
 }
 
 - (BOOL)requestChatHistoryLatestForTarget:(NSString *)target
@@ -6421,8 +6519,10 @@ completionBlock:completionBlock];
 	/* Renderer attributes */
 	NSMutableDictionary<NSString *, id> *rendererAttributesMutable = nil;
 
-	if (escapeMessage == NO || replyTargetsOwnMessage) {
-		rendererAttributesMutable = [NSMutableDictionary dictionaryWithCapacity:2];
+	BOOL isServerHistory = (self.chatHistoryBatchProcessingDepth > 0);
+
+	if (escapeMessage == NO || replyTargetsOwnMessage || isServerHistory) {
+		rendererAttributesMutable = [NSMutableDictionary dictionaryWithCapacity:3];
 
 		if (escapeMessage == NO) {
 			rendererAttributesMutable[TVCLogRendererConfigurationDoNotEscapeBodyAttribute] = @(YES);
@@ -6430,6 +6530,10 @@ completionBlock:completionBlock];
 
 		if (replyTargetsOwnMessage) {
 			rendererAttributesMutable[TVCLogRendererConfigurationForceHighlightAttribute] = @(YES);
+		}
+
+		if (isServerHistory) {
+			rendererAttributesMutable[TVCLogRendererConfigurationServerHistoryAttribute] = @(YES);
 		}
 	}
 
@@ -6776,6 +6880,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	self.pendingRegistrationAccountName = nil;
 	self.pendingRegistrationPassword = nil;
 	self.utf8OnlyNoticeShown = NO;
+	self.echoMessageAwaitingMessageTags = NO;
 
 	self.userIsAway = NO;
 	self.userIsIRCop = NO;
@@ -7774,6 +7879,13 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	NSString *sender = m.senderNickname;
 
+	/* Remember who spoke, for "only from active people" membership events. */
+	if (sender.length > 0 && [self nicknameIsMyself:sender] == NO) {
+		[self.speakerActivityTracker recordActivityForNickname:sender
+													  inTarget:channel.name
+														atTime:m.receivedAt.timeIntervalSince1970];
+	}
+
 	BOOL isSelfMessage = NO;
 
 	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityEchoMessage]) {
@@ -8584,7 +8696,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	if (printMessage && myself == NO)
 	{
-		if ([TPCPreferences showJoinLeave] == NO) {
+		if ([self _shouldShowMembershipEventForNickname:sender inChannel:channel] == NO) {
 			printMessage = NO;
 		} else if (channel.config.ignoreGeneralEventMessages) {
 			printMessage = NO;
@@ -8667,7 +8779,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	if (printMessage && myself == NO)
 	{
-		if ([TPCPreferences showJoinLeave] == NO) {
+		if ([self _shouldShowMembershipEventForNickname:sender inChannel:channel] == NO) {
 			printMessage = NO;
 		} else if (channel.config.ignoreGeneralEventMessages) {
 			printMessage = NO;
@@ -8880,7 +8992,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			if (printMessage && myself == NO)
 			{
-				if ([TPCPreferences showJoinLeave] == NO) {
+				if ([self _shouldShowMembershipEventForNickname:sender inChannel:channel] == NO) {
 					printMessage = NO;
 				} else if (channel.config.ignoreGeneralEventMessages) {
 					printMessage = NO;
@@ -9023,6 +9135,9 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		[self postEventToViewController:@"nicknameChanged"];
 	}
 
+	/* Keep "who spoke recently" across the nickname change */
+	[self.speakerActivityTracker renameNickname:oldNickname to:newNickname];
+
 	/* Inform observers */
 	[RZNotificationCenter() postNotificationName:IRCClientUserNicknameChangedNotification
 										  object:self
@@ -9102,7 +9217,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			if (printMessage && myself == NO)
 			{
-				if ([TPCPreferences showJoinLeave] == NO) {
+				if (([self _shouldShowMembershipEventForNickname:oldNickname inChannel:channel] == NO && [self _shouldShowMembershipEventForNickname:newNickname inChannel:channel] == NO)) {
 					printMessage = NO;
 				} else if (channel.config.ignoreGeneralEventMessages) {
 					printMessage = NO;
@@ -9760,6 +9875,51 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	return [messages copy];
 }
 
+/* The channel a chathistory batch replays into, when it carries at least one message. */
+- (nullable IRCChannel *)_channelForChatHistoryBatchMessage:(IRCMessageBatchMessage *)batchMessage
+{
+	NSParameterAssert(batchMessage != nil);
+
+	if ([batchMessage.batchType isEqualToStringIgnoringCase:@"chathistory"] == NO &&
+		[batchMessage.batchType isEqualToStringIgnoringCase:@"draft/chathistory"] == NO)
+	{
+		return nil;
+	}
+
+	NSString *targetName = batchMessage.batchParameters.firstObject;
+
+	if (targetName.length == 0) {
+		return nil;
+	}
+
+	BOOL carriesMessages = NO;
+
+	for (id queuedEntry in batchMessage.queuedEntries) {
+		if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
+			carriesMessages = YES;
+		} else if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
+			NSString *command = ((IRCMessage *)queuedEntry).command;
+
+			if ([command isEqualToString:@"PRIVMSG"] || [command isEqualToString:@"NOTICE"]) {
+				carriesMessages = YES;
+			}
+		}
+
+		if (carriesMessages) {
+			break;
+		}
+	}
+
+	if (carriesMessages == NO) {
+		return nil;
+	}
+
+	/* History for a private conversation is named after the other person. */
+	IRCChannel *channel = [self findChannel:targetName];
+
+	return channel;
+}
+
 - (void)recursivelyProcessBatchMessage:(IRCMessageBatchMessage *)batchMessage
 {
 	[self recursivelyProcessBatchMessage:batchMessage depth:0];
@@ -9881,12 +10041,27 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	if (handledAsMultiline == NO) {
 		NSArray *queuedEntries = batchMessage.queuedEntries;
 
+		/* IRCv3 draft/chathistory: frame replayed messages and mark them so they render dimmed. */
+		IRCChannel *historyChannel = [self _channelForChatHistoryBatchMessage:batchMessage];
+
+		if (historyChannel) {
+			[self printDebugInformation:TXLocalizationNotNeeded(@"History from the server") inChannel:historyChannel];
+
+			self.chatHistoryBatchProcessingDepth += 1;
+		}
+
 		for (id queuedEntry in queuedEntries) {
 			if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
 				[self processIncomingMessage:queuedEntry];
 			} else if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
 				[self recursivelyProcessBatchMessage:queuedEntry depth:(recursionDepth + 1)];
 			}
+		}
+
+		if (historyChannel) {
+			self.chatHistoryBatchProcessingDepth -= 1;
+
+			[self printDebugInformation:TXLocalizationNotNeeded(@"End of history from the server") inChannel:historyChannel];
 		}
 	}
 
@@ -10552,6 +10727,26 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		return;
 	}
 
+	/* echo-message is only useful with message-tags (it gives our own messages
+	 their msgid). CAP LS may list them in any order, so wait for message-tags. */
+	if ([token.name isEqualToStringIgnoringCase:@"echo-message"] &&
+		[self isCapabilityAdvertised:@"message-tags"] == NO)
+	{
+		self.echoMessageAwaitingMessageTags = YES;
+
+		return;
+	}
+
+	if ([token.name isEqualToStringIgnoringCase:@"message-tags"] && self.echoMessageAwaitingMessageTags) {
+		self.echoMessageAwaitingMessageTags = NO;
+
+		if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityEchoMessage] == NO &&
+			IRCv3IsCapabilityDisabled(@"echo-message", self.config.disabledCapabilities) == NO)
+		{
+			[self.capabilityNegotiator enqueueRequestForCapabilityNamed:@"echo-message"];
+		}
+	}
+
 	if ([token.name isEqualToStringIgnoringCase:@"sasl"]) {
 		if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityIsIdentifiedWithSASL] == NO) {
 			[self processPendingCapabilityForSASL:token.commaSeparatedOptions];
@@ -11032,6 +11227,10 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	[self startPongTimer];
 
 	[self stopRetryTimer];
+
+	/* Remember the last server time of the previous session before messages
+	 of this one advance it; channels use it to request only missed history. */
+	self.chatHistoryReferenceTimeAtConnect = self.lastMessageServerTime;
 
 	/* Manage properties */
 	self.isLoggedIn = YES;
@@ -12124,6 +12323,9 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 			}
 
 			channel.channelNamesReceived = YES;
+
+			/* IRCv3 draft/chathistory: fetch what was missed (or the latest messages) */
+			[self _requestChatHistoryAfterJoiningChannel:channel];
 
 			/* We have to wait until names are processed before populating
 			 defaults for a channel so that we are certain there is actually
@@ -16728,6 +16930,16 @@ present_error:
 	});
 }
 
+- (BOOL)reconnectStoppedByFatalError
+{
+	return self.reconnectPolicy.suppressedDueToFatalError;
+}
+
+- (nullable NSString *)reconnectStoppedReason
+{
+	return self.reconnectPolicy.fatalErrorReason;
+}
+
 - (nullable NSString *)_ircv3LocalNickname
 {
 	/* While disconnected, history lines still carry the configured nickname. */
@@ -17037,6 +17249,7 @@ present_error:
 	[channel renameChannelTo:event.channelName];
 
 	[self.redactionTracker renameTarget:oldChannelName to:event.channelName];
+	[self.speakerActivityTracker renameTarget:oldChannelName to:event.channelName];
 	[self.ownMessageTracker clearTarget:oldChannelName];
 
 	[self updateStoredChannelList];

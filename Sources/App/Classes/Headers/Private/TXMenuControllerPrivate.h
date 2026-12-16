@@ -92,4 +92,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (IBAction)openStandaloneStoreWebpage:(id)sender;
 @end
 
+/* Window › Mentions…: highlights and private messages from every server. */
+@interface TXMentionsWindowController : NSObject
++ (instancetype)sharedController;
+- (void)showMentionsWindow:(nullable id)sender;
+@end
+
 NS_ASSUME_NONNULL_END

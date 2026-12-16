@@ -1392,6 +1392,15 @@ NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable messageIdentifier
 	return @"*";
 }
 
+NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessionMessages, NSTimeInterval lastSeenServerTime)
+{
+	if (hasPreviousSessionMessages == NO || lastSeenServerTime <= 0.0) {
+		return @"*";
+	}
+
+	return IRCv3ChatHistoryReferenceString(nil, [NSDate dateWithTimeIntervalSince1970:lastSeenServerTime]);
+}
+
 @interface IRCv3ChatHistoryRequest ()
 @property (nonatomic, copy, readwrite) NSString *subcommand;
 @property (nonatomic, copy, readwrite, nullable) NSString *target;
@@ -5399,5 +5408,443 @@ NSString * _Nullable IRCv3NextAwayCommentToRestoreOnDisconnect(BOOL stayAwayEnab
 
 	return IRCv3AwayMessageToRestoreOnReconnect(YES, YES, pendingAwayComment);
 }
+
+#pragma mark - Membership event visibility (join, part, quit, nick)
+
+NSTimeInterval const IRCMembershipEventDefaultActivityWindow = 3600.0;
+
+BOOL IRCShouldShowMembershipEvent(IRCMembershipEventVisibility visibility,
+								  NSTimeInterval lastSpokeAt,
+								  NSTimeInterval now,
+								  NSTimeInterval activityWindow,
+								  BOOL hasOpenPrivateConversation)
+{
+	switch (visibility) {
+		case IRCMembershipEventVisibilityAll:
+			return YES;
+		case IRCMembershipEventVisibilityNone:
+			return NO;
+		case IRCMembershipEventVisibilityActivePeople:
+			break;
+	}
+
+	if (hasOpenPrivateConversation) {
+		return YES;
+	}
+
+	if (lastSpokeAt <= 0.0) {
+		return NO;
+	}
+
+	NSTimeInterval window = (activityWindow > 0.0 ? activityWindow : IRCMembershipEventDefaultActivityWindow);
+
+	return ((now - lastSpokeAt) <= window);
+}
+
+NSUInteger const IRCSpeakerActivityTrackerDefaultCapacityPerTarget = 512;
+
+@interface IRCSpeakerActivityTracker ()
+@property (nonatomic, assign) NSUInteger capacity;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSNumber *> *> *activityByTarget;
+@end
+
+@implementation IRCSpeakerActivityTracker
+
+- (instancetype)init
+{
+	return [self initWithCapacityPerTarget:IRCSpeakerActivityTrackerDefaultCapacityPerTarget];
+}
+
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacity
+{
+	if ((self = [super init])) {
+		self.capacity = MAX(capacity, (NSUInteger)1);
+		self.activityByTarget = [NSMutableDictionary dictionary];
+	}
+
+	return self;
+}
+
+- (void)recordActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName atTime:(NSTimeInterval)time
+{
+	NSParameterAssert(nickname != nil);
+	NSParameterAssert(targetName != nil);
+
+	if (nickname.length == 0 || targetName.length == 0) {
+		return;
+	}
+
+	NSString *targetKey = targetName.lowercaseString;
+	NSString *nicknameKey = nickname.lowercaseString;
+
+	@synchronized (self) {
+		NSMutableDictionary<NSString *, NSNumber *> *activity = self.activityByTarget[targetKey];
+
+		if (activity == nil) {
+			activity = [NSMutableDictionary dictionary];
+
+			self.activityByTarget[targetKey] = activity;
+		}
+
+		activity[nicknameKey] = @(time);
+
+		/* Drop the least recently active people beyond capacity. */
+		if (activity.count > self.capacity) {
+			NSArray<NSString *> *byAge = [activity keysSortedByValueUsingSelector:@selector(compare:)];
+			NSUInteger excess = (activity.count - self.capacity);
+
+			[activity removeObjectsForKeys:[byAge subarrayWithRange:NSMakeRange(0, excess)]];
+		}
+	}
+}
+
+- (NSTimeInterval)lastActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName
+{
+	NSParameterAssert(nickname != nil);
+	NSParameterAssert(targetName != nil);
+
+	@synchronized (self) {
+		return [self.activityByTarget[targetName.lowercaseString][nickname.lowercaseString] doubleValue];
+	}
+}
+
+- (void)renameNickname:(NSString *)oldNickname to:(NSString *)newNickname
+{
+	NSParameterAssert(oldNickname != nil);
+	NSParameterAssert(newNickname != nil);
+
+	NSString *oldKey = oldNickname.lowercaseString;
+	NSString *newKey = newNickname.lowercaseString;
+
+	if ([oldKey isEqualToString:newKey]) {
+		return;
+	}
+
+	@synchronized (self) {
+		for (NSMutableDictionary<NSString *, NSNumber *> *activity in self.activityByTarget.allValues) {
+			NSNumber *time = activity[oldKey];
+
+			if (time == nil) {
+				continue;
+			}
+
+			[activity removeObjectForKey:oldKey];
+
+			if ([activity[newKey] doubleValue] < time.doubleValue) {
+				activity[newKey] = time;
+			}
+		}
+	}
+}
+
+- (void)renameTarget:(NSString *)oldTargetName to:(NSString *)newTargetName
+{
+	NSParameterAssert(oldTargetName != nil);
+	NSParameterAssert(newTargetName != nil);
+
+	NSString *oldKey = oldTargetName.lowercaseString;
+	NSString *newKey = newTargetName.lowercaseString;
+
+	if ([oldKey isEqualToString:newKey]) {
+		return;
+	}
+
+	@synchronized (self) {
+		NSMutableDictionary *activity = self.activityByTarget[oldKey];
+
+		[self.activityByTarget removeObjectForKey:oldKey];
+
+		if (activity != nil) {
+			self.activityByTarget[newKey] = activity;
+		}
+	}
+}
+
+- (void)clearTarget:(NSString *)targetName
+{
+	NSParameterAssert(targetName != nil);
+
+	@synchronized (self) {
+		[self.activityByTarget removeObjectForKey:targetName.lowercaseString];
+	}
+}
+
+- (void)resetAll
+{
+	@synchronized (self) {
+		[self.activityByTarget removeAllObjects];
+	}
+}
+
+@end
+
+#pragma mark - Connection indicator (server list)
+
+IRCConnectionIndicatorState IRCConnectionIndicatorStateMake(BOOL isLoggedIn,
+															BOOL isConnectingOrConnected,
+															BOOL isReconnecting,
+															BOOL stoppedByFatalError)
+{
+	if (isLoggedIn) {
+		return IRCConnectionIndicatorStateConnected;
+	}
+
+	if (isConnectingOrConnected) {
+		return IRCConnectionIndicatorStateConnecting;
+	}
+
+	if (isReconnecting) {
+		return IRCConnectionIndicatorStateReconnecting;
+	}
+
+	if (stoppedByFatalError) {
+		return IRCConnectionIndicatorStateFailed;
+	}
+
+	return IRCConnectionIndicatorStateDisconnected;
+}
+
+NSString *IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorState state)
+{
+	switch (state) {
+		case IRCConnectionIndicatorStateConnected:
+			return @"circle.fill";
+		case IRCConnectionIndicatorStateConnecting:
+			return @"circle.dashed";
+		case IRCConnectionIndicatorStateReconnecting:
+			return @"circle.circle";
+		case IRCConnectionIndicatorStateFailed:
+			return @"exclamationmark.circle.fill";
+		case IRCConnectionIndicatorStateDisconnected:
+			return @"circle";
+	}
+
+	return @"circle";
+}
+
+NSString *IRCConnectionIndicatorDescription(IRCConnectionIndicatorState state, BOOL isSecured, NSString * _Nullable failureReason)
+{
+	switch (state) {
+		case IRCConnectionIndicatorStateConnected:
+			return (isSecured ? @"Connected \u00B7 TLS" : @"Connected \u00B7 Not encrypted");
+		case IRCConnectionIndicatorStateConnecting:
+			return @"Connecting\u2026";
+		case IRCConnectionIndicatorStateReconnecting:
+			return @"Reconnecting\u2026";
+		case IRCConnectionIndicatorStateFailed:
+		{
+			NSString *reason = _IRCv3TrimmedNonEmpty(failureReason);
+
+			return (reason ? [@"Not reconnecting: " stringByAppendingString:reason] : @"Not reconnecting");
+		}
+		case IRCConnectionIndicatorStateDisconnected:
+			return @"Disconnected";
+	}
+
+	return @"Disconnected";
+}
+
+#pragma mark - Mentions (all servers)
+
+NSNotificationName const IRCMentionStoreDidChangeNotification = @"IRCMentionStoreDidChangeNotification";
+NSUInteger const IRCMentionStoreDefaultCapacity = 500;
+
+@interface IRCMentionRecord ()
+@property (readwrite, copy) NSString *identifier;
+@property (readwrite, copy) NSString *clientIdentifier;
+@property (readwrite, copy) NSString *serverLabel;
+@property (readwrite, copy) NSString *targetName;
+@property (readwrite) BOOL isPrivateConversation;
+@property (readwrite, copy) NSString *senderNickname;
+@property (readwrite, copy) NSString *text;
+@property (readwrite, copy) NSDate *date;
+@property (readwrite) BOOL isRead;
+@end
+
+@implementation IRCMentionRecord
+@end
+
+@interface IRCMentionStore ()
+@property (nonatomic, assign) NSUInteger capacity;
+@property (nonatomic, strong) NSMutableArray<IRCMentionRecord *> *records; // newest first
+@end
+
+@implementation IRCMentionStore
+
++ (instancetype)sharedStore
+{
+	static IRCMentionStore *sharedStore = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		sharedStore = [IRCMentionStore new];
+	});
+
+	return sharedStore;
+}
+
+- (instancetype)init
+{
+	return [self initWithCapacity:IRCMentionStoreDefaultCapacity];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity
+{
+	if ((self = [super init])) {
+		self.capacity = MAX(capacity, (NSUInteger)1);
+		self.records = [NSMutableArray array];
+	}
+
+	return self;
+}
+
+- (void)_postDidChange
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:IRCMentionStoreDidChangeNotification object:self];
+}
+
+- (NSUInteger)unreadCount
+{
+	@synchronized (self) {
+		NSUInteger count = 0;
+
+		for (IRCMentionRecord *record in self.records) {
+			if (record.isRead == NO) {
+				count += 1;
+			}
+		}
+
+		return count;
+	}
+}
+
+- (nullable IRCMentionRecord *)recordMentionFromSender:(NSString *)senderNickname
+									  clientIdentifier:(NSString *)clientIdentifier
+										   serverLabel:(NSString *)serverLabel
+											targetName:(NSString *)targetName
+								 isPrivateConversation:(BOOL)isPrivateConversation
+												  text:(NSString *)text
+												  date:(NSDate *)date
+{
+	NSParameterAssert(senderNickname != nil);
+	NSParameterAssert(clientIdentifier != nil);
+	NSParameterAssert(serverLabel != nil);
+	NSParameterAssert(targetName != nil);
+	NSParameterAssert(text != nil);
+	NSParameterAssert(date != nil);
+
+	if (clientIdentifier.length == 0 || targetName.length == 0 || text.length == 0) {
+		return nil;
+	}
+
+	IRCMentionRecord *record = [IRCMentionRecord new];
+
+	record.identifier = [NSUUID UUID].UUIDString;
+	record.clientIdentifier = clientIdentifier;
+	record.serverLabel = serverLabel;
+	record.targetName = targetName;
+	record.isPrivateConversation = isPrivateConversation;
+	record.senderNickname = senderNickname;
+	record.text = text;
+	record.date = date;
+
+	@synchronized (self) {
+		[self.records insertObject:record atIndex:0];
+
+		while (self.records.count > self.capacity) {
+			[self.records removeLastObject];
+		}
+	}
+
+	[self _postDidChange];
+
+	return record;
+}
+
+- (NSArray<IRCMentionRecord *> *)mentionsMatchingFilter:(nullable NSString *)filter unreadOnly:(BOOL)unreadOnly
+{
+	NSString *needle = [filter stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	NSArray<IRCMentionRecord *> *snapshot = nil;
+
+	@synchronized (self) {
+		snapshot = [self.records copy];
+	}
+
+	NSMutableArray<IRCMentionRecord *> *matches = [NSMutableArray arrayWithCapacity:snapshot.count];
+
+	for (IRCMentionRecord *record in snapshot) {
+		if (unreadOnly && record.isRead) {
+			continue;
+		}
+
+		if (needle.length > 0) {
+			NSString *haystack = [NSString stringWithFormat:@"%@\n%@\n%@\n%@", record.serverLabel, record.targetName, record.senderNickname, record.text];
+
+			if ([haystack rangeOfString:needle options:(NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch)].location == NSNotFound) {
+				continue;
+			}
+		}
+
+		[matches addObject:record];
+	}
+
+	return [matches copy];
+}
+
+- (void)markReadForClientIdentifier:(NSString *)clientIdentifier targetName:(NSString *)targetName
+{
+	NSParameterAssert(clientIdentifier != nil);
+	NSParameterAssert(targetName != nil);
+
+	BOOL changed = NO;
+
+	@synchronized (self) {
+		for (IRCMentionRecord *record in self.records) {
+			if (record.isRead == NO &&
+				[record.clientIdentifier isEqualToString:clientIdentifier] &&
+				[record.targetName caseInsensitiveCompare:targetName] == NSOrderedSame)
+			{
+				record.isRead = YES;
+
+				changed = YES;
+			}
+		}
+	}
+
+	if (changed) {
+		[self _postDidChange];
+	}
+}
+
+- (void)markAllRead
+{
+	BOOL changed = NO;
+
+	@synchronized (self) {
+		for (IRCMentionRecord *record in self.records) {
+			if (record.isRead == NO) {
+				record.isRead = YES;
+
+				changed = YES;
+			}
+		}
+	}
+
+	if (changed) {
+		[self _postDidChange];
+	}
+}
+
+- (void)removeAll
+{
+	@synchronized (self) {
+		[self.records removeAllObjects];
+	}
+
+	[self _postDidChange];
+}
+
+@end
 
 NS_ASSUME_NONNULL_END

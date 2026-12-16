@@ -356,9 +356,17 @@
 		if (targetMeta && targetMeta.preview) {
 			snippet.appendChild(doc.createTextNode(targetMeta.preview));
 			chipElement.setAttribute("data-resolved", "1");
+			chipElement.setAttribute("role", "button");
+			chipElement.setAttribute("tabindex", "0");
+			chipElement.setAttribute("title", "Jump to referenced message");
 		} else {
-			snippet.appendChild(doc.createTextNode("Replying to message"));
+			/* The original is not in this view (older than the loaded history, or one of our own
+			 messages sent without echo-message, which never gets a msgid). Not a link. */
+			snippet.appendChild(doc.createTextNode("Reply to a message not shown here"));
 			chipElement.setAttribute("data-resolved", "0");
+			chipElement.removeAttribute("role");
+			chipElement.removeAttribute("tabindex");
+			chipElement.setAttribute("title", "The original message is not in this view. It may be older than the history loaded, or one of your own messages sent while echo-message was off.");
 		}
 
 		chipElement.appendChild(snippet);
@@ -390,10 +398,7 @@
 
 		var chip = doc.createElement("span");
 		chip.className = "silicon-reply-ref";
-		chip.setAttribute("role", "button");
-		chip.setAttribute("tabindex", "0");
 		chip.setAttribute("data-reply-target", replyToId);
-		chip.setAttribute("title", "Jump to referenced message");
 
 		populateReplyChip(chip, targetMeta, doc);
 
@@ -402,10 +407,12 @@
 				if (ev && ev.stopPropagation) {
 					ev.stopPropagation();
 				}
-				onJump(replyToId);
+				if (chip.getAttribute("data-resolved") === "1") {
+					onJump(replyToId);
+				}
 			});
 			chip.addEventListener("keydown", function (ev) {
-				if (ev && (ev.key === "Enter" || ev.key === " ")) {
+				if (ev && (ev.key === "Enter" || ev.key === " ") && chip.getAttribute("data-resolved") === "1") {
 					ev.preventDefault();
 					onJump(replyToId);
 				}
@@ -810,6 +817,19 @@
 			"  opacity: 1;",
 			"  background-color: rgba(56, 132, 255, 0.16);",
 			"}",
+			/* The original is not in this view: not a link */
+			".silicon-reply-ref[data-resolved=\"0\"] {",
+			"  cursor: default;",
+			"  opacity: 0.6;",
+			"  border-left-color: rgba(127, 127, 127, 0.55);",
+			"}",
+			".silicon-reply-ref[data-resolved=\"0\"]:hover {",
+			"  opacity: 0.6;",
+			"  background-color: rgba(127, 127, 127, 0.10);",
+			"}",
+			".silicon-reply-ref[data-resolved=\"0\"] .silicon-reply-icon {",
+			"  color: inherit;",
+			"}",
 			".silicon-reply-icon {",
 			"  color: #4b8ff7;",
 			"  flex-shrink: 0;",
@@ -1052,6 +1072,10 @@
 			"}",
 			".silicon-unsent-resend-btn:hover {",
 			"  opacity: 0.82;",
+			"}",
+			/* IRCv3 draft/chathistory: messages replayed by the server are dimmed */
+			"div.line.silicon-server-history {",
+			"  opacity: 0.62;",
 			"}",
 			/* IRCv3 draft/metadata-2 avatars (data: URIs only, provided by the app) */
 			".silicon-avatar {",

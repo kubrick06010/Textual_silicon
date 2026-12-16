@@ -46,9 +46,9 @@
 "9sn-xp" = "Query with User %@";
 
 "k79-1a" = "Main Window"; // Main window title description
-"mainWindowStatus" = "Main Window, %@";
-"serverList" = "Servers and channels";
-"memberList" = "Members in selected channel";
-"messageInput" = "Message input";
+"axs-mw" = "Main Window, %@";
+"axs-sl" = "Servers and channels";
+"axm-ml" = "Members in selected channel";
+"axm-in" = "Message input";
 
 "wbj-gr" = "Alert dialog %@";

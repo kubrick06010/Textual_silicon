@@ -228,6 +228,11 @@ FOUNDATION_EXPORT NSUInteger const IRCv3ChatHistoryDefaultLimit;
 FOUNDATION_EXPORT NSUInteger IRCv3ClampChatHistoryLimit(NSUInteger requestedLimit, NSUInteger serverMaxLimit);
 FOUNDATION_EXPORT NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable messageIdentifier, NSDate * _Nullable timestamp);
 
+/* Reference for the CHATHISTORY LATEST sent after joining a channel. When the channel already
+ shows messages from a previous session and the last server time (Unix seconds) is known, only
+ what was missed since then is requested ("timestamp=…"); otherwise the latest messages ("*"). */
+FOUNDATION_EXPORT NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessionMessages, NSTimeInterval lastSeenServerTime);
+
 @interface IRCv3ChatHistoryRequest : NSObject
 @property (readonly, copy) NSString *subcommand;
 @property (readonly, copy, nullable) NSString *target;
@@ -783,6 +788,106 @@ FOUNDATION_EXPORT NSString * const IRCv3ChannelContextTagName;
  (defaults to "#" and "&"), else nil. */
 FOUNDATION_EXPORT NSString * _Nullable IRCv3ChannelContextFromTags(NSDictionary<NSString *, NSString *> * _Nullable tags,
 																   NSArray<NSString *> * _Nullable channelPrefixes);
+
+#pragma mark - Membership event visibility (join, part, quit, nick)
+
+typedef NS_ENUM(NSUInteger, IRCMembershipEventVisibility) {
+	IRCMembershipEventVisibilityAll = 0,
+	IRCMembershipEventVisibilityActivePeople = 1,
+	IRCMembershipEventVisibilityNone = 2
+};
+
+FOUNDATION_EXPORT NSTimeInterval const IRCMembershipEventDefaultActivityWindow; // 1 hour
+
+/* lastSpokeAt is 0 when the person has not spoken in this channel. People we have an open
+ private conversation with are always shown unless visibility is None. */
+FOUNDATION_EXPORT BOOL IRCShouldShowMembershipEvent(IRCMembershipEventVisibility visibility,
+													 NSTimeInterval lastSpokeAt,
+													 NSTimeInterval now,
+													 NSTimeInterval activityWindow,
+													 BOOL hasOpenPrivateConversation);
+
+FOUNDATION_EXPORT NSUInteger const IRCSpeakerActivityTrackerDefaultCapacityPerTarget;
+
+/* When each person last spoke in each channel. Case-insensitive, bounded per channel. */
+@interface IRCSpeakerActivityTracker : NSObject
+- (instancetype)initWithCapacityPerTarget:(NSUInteger)capacity NS_DESIGNATED_INITIALIZER;
+
+- (void)recordActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName atTime:(NSTimeInterval)time;
+- (NSTimeInterval)lastActivityForNickname:(NSString *)nickname inTarget:(NSString *)targetName; // 0 when unknown
+- (void)renameNickname:(NSString *)oldNickname to:(NSString *)newNickname;
+- (void)renameTarget:(NSString *)oldTargetName to:(NSString *)newTargetName;
+- (void)clearTarget:(NSString *)targetName;
+- (void)resetAll;
+@end
+
+#pragma mark - Connection indicator (server list)
+
+typedef NS_ENUM(NSUInteger, IRCConnectionIndicatorState) {
+	IRCConnectionIndicatorStateDisconnected = 0,
+	IRCConnectionIndicatorStateConnecting,
+	IRCConnectionIndicatorStateConnected,
+	IRCConnectionIndicatorStateReconnecting,
+	IRCConnectionIndicatorStateFailed
+};
+
+/* Logged in wins over connecting, which wins over a pending reconnect, which wins over a
+ reconnect stopped by a fatal error (login rejected, ban); otherwise disconnected. */
+FOUNDATION_EXPORT IRCConnectionIndicatorState IRCConnectionIndicatorStateMake(BOOL isLoggedIn,
+																			   BOOL isConnectingOrConnected,
+																			   BOOL isReconnecting,
+																			   BOOL stoppedByFatalError);
+
+/* SF Symbol per state; each state has a different shape, not only a different color. */
+FOUNDATION_EXPORT NSString *IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorState state);
+
+/* "Connected · TLS", "Connected · Not encrypted", "Connecting…", "Reconnecting…",
+ "Not reconnecting: <reason>" or "Disconnected". TLS is only described while connected. */
+FOUNDATION_EXPORT NSString *IRCConnectionIndicatorDescription(IRCConnectionIndicatorState state,
+															  BOOL isSecured,
+															  NSString * _Nullable failureReason);
+
+#pragma mark - Mentions (all servers)
+
+FOUNDATION_EXPORT NSNotificationName const IRCMentionStoreDidChangeNotification;
+FOUNDATION_EXPORT NSUInteger const IRCMentionStoreDefaultCapacity; // 500
+
+@interface IRCMentionRecord : NSObject
+@property (readonly, copy) NSString *identifier;
+@property (readonly, copy) NSString *clientIdentifier;
+@property (readonly, copy) NSString *serverLabel;
+@property (readonly, copy) NSString *targetName;
+@property (readonly) BOOL isPrivateConversation;
+@property (readonly, copy) NSString *senderNickname;
+@property (readonly, copy) NSString *text;
+@property (readonly, copy) NSDate *date;
+@property (readonly) BOOL isRead;
+@end
+
+/* Highlights and private messages from every server, newest first, bounded. Posts
+ IRCMentionStoreDidChangeNotification (object: the store) on the calling thread. */
+@interface IRCMentionStore : NSObject
+@property (readonly) NSUInteger unreadCount;
+
++ (instancetype)sharedStore;
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity NS_DESIGNATED_INITIALIZER;
+
+- (nullable IRCMentionRecord *)recordMentionFromSender:(NSString *)senderNickname
+									  clientIdentifier:(NSString *)clientIdentifier
+										   serverLabel:(NSString *)serverLabel
+											targetName:(NSString *)targetName
+								 isPrivateConversation:(BOOL)isPrivateConversation
+												  text:(NSString *)text
+												  date:(NSDate *)date;
+
+/* Case-insensitive filter on server, conversation, sender and text. */
+- (NSArray<IRCMentionRecord *> *)mentionsMatchingFilter:(nullable NSString *)filter unreadOnly:(BOOL)unreadOnly;
+
+- (void)markReadForClientIdentifier:(NSString *)clientIdentifier targetName:(NSString *)targetName;
+- (void)markAllRead;
+- (void)removeAll;
+@end
 
 #pragma mark - IRCv3 Pre-Away (draft/pre-away)
 

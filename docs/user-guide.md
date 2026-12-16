@@ -99,7 +99,7 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
 - **Transport and authentication security:**
   - **`SASL SCRAM-SHA-256` (RFC 7677):** when a server advertises `SCRAM-SHA-256` in `sasl=...` and you authenticate with a password, Textual Silicon automatically prefers `SCRAM-SHA-256` over `PLAIN` so your password is never transmitted in plaintext (falling back to `PLAIN` if needed; client certificates still prefer `EXTERNAL`).
   - **`sts` (Strict Transport Security):** when connecting in plaintext to a server advertising `sts=port=...`, Textual Silicon aborts registration before sending credentials and upgrades immediately to TLS with certificate validation. Policies received over TLS (`sts=duration=...`) are cached locally per host and cleared automatically if the server advertises `duration=0`.
-- **User identity and metadata:** `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot` (`BOT=` ISUPPORT and `@bot`), `extended-monitor`, and opt-in `echo-message` (disabled by default).
+- **User identity and metadata:** `account-tag`, `account-notify`, `extended-join`, `invite-notify`, `setname`, `bot` (`BOT=` ISUPPORT and `@bot`), `extended-monitor`, and `echo-message`. `echo-message` is requested when the server also offers `message-tags`: your own messages then show once the server echoes them, carrying their `msgid`, which lets replies to them link back and lets you delete them. Turn it off in **Preferences › Advanced › Compatibility**.
 - **History and read synchronization:** `draft/chathistory` (`/chathistory [limit | latest | before | after | around | between | targets] ...`) with desktop-notification suppression during history batches, and bidirectional `draft/read-marker` (`MARKREAD`) synchronization across devices (including automatically dismissing delivered macOS Notification Center alerts for channels marked read elsewhere).
 - **Replies and reactions (`+reply` and `+draft/react`):** on servers that negotiate `message-tags` and assign `msgid`, hover over any message to show an inline action bar right after the message text (with **Reply**, 1-click quick reactions `👍 ❤️ 😂`, and `☺+` for more emojis), right-click it, `⌥+click` (or double-click the empty trailing space on a line) to reply immediately, or press `⌥↑` to navigate messages from the keyboard (`↑`/`↓`, `R` to reply, `E` to react, `Esc` to return):
   - Selecting **Reply** opens a reply bar above the message input showing the referenced author, snippet, and relative message age (highlighted in orange when quoting a message older than one hour). Press **Return** to send the reply with `@+reply=<msgid>`, click the bar to jump back to the original message, or press **Escape** / click **✕** to cancel. Pending replies are kept per channel or query.
@@ -117,6 +117,18 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
 - **Private notices that refer to a channel (`+draft/channel-context`):** a private message or notice tagged with a channel you are in (typically from services or bots) is shown in that channel, prefixed with "(only you can see this)", instead of opening a separate query.
 - **`UTF8ONLY`:** on servers advertising `UTF8ONLY`, Textual Silicon always sends and reads UTF-8 on that connection, regardless of the encoding chosen in Server Properties, and says so once in the server console.
 - **Per-server capability exclusions:** use `/cap ignore <capability>`, `/cap unignore <capability>`, and `/cap ignored` to exclude specific IRCv3 capabilities on an individual server (persisted per server configuration; applied on reconnect).
+
+## Join and leave messages
+
+In busy channels, **Preferences › Advanced › Join and Leave Messages** can show join, part, quit and nickname messages **only from people active recently** (who spoke in the last 15 minutes, hour or day). People you have a private conversation open with are always shown, hidden events still update the member list, and kicks and mode changes are not affected. The existing switches to hide all of them (in Style, or per channel in Channel Properties) keep working.
+
+## Mentions
+
+**Window › Mentions…** lists your highlights and private messages from every server, newest first, with the server, the channel or private conversation, the time and the message. Filter by text, show **Unread only**, or **Mark All as Read**. Double-click a mention to open its conversation; opening a conversation also marks its mentions as read. The list is kept in memory for the current session (up to 500 entries).
+
+## Connection state in the sidebar
+
+Each server in the sidebar shows its state before its name: a filled dot when connected, a dashed ring while connecting, a ring with a centre while waiting to reconnect, an empty ring when disconnected, and an exclamation mark when automatic reconnection stopped after a fatal error (for example a rejected login or a ban). While connected, a closed padlock means the connection uses TLS and an amber open padlock means it is not encrypted. Hover over the server for details.
 
 ## Reliability and macOS productivity
 

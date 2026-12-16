@@ -80,6 +80,10 @@
 	<true/>
 	<key>SendTypingIndicators</key>
 	<false/>
+	<key>Silicon -&gt; Membership Event Visibility</key>
+	<integer>0</integer>
+	<key>Silicon -&gt; Membership Event Activity Window</key>
+	<integer>60</integer>
 	<key>Silicon IRCv3 -&gt; Avatar Display Policy</key>
 	<integer>1</integer>
 	<key>Silicon IRCv3 -&gt; Use Display Names</key>
@@ -131,7 +135,7 @@
 	<key>InlineMediaScalingWidth</key>
 	<integer>300</integer>
 	<key>IRC -&gt; Enable echo-message Capability</key>
-	<false/>
+	<true/>
 	<key>Keyboard -&gt; Command+W Key Action</key>
 	<integer>0</integer>
 	<key>Keyboard -&gt; Tab Key Action</key>

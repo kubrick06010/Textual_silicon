@@ -106,6 +106,7 @@ NS_ASSUME_NONNULL_BEGIN
 #define _toolbarItemIndexOffRecordMessaging			108010
 #define _toolbarItemIndexHiddenPreferences			108011 // unused
 #define _toolbarItemIndexIRCv3Privacy				108012
+#define _toolbarItemIndexMembershipEvents			108013
 
 #define _addonsToolbarInstalledAddonsMenuItemIndex		109000
 #define _addonsToolbarItemMultiplier					995
@@ -154,6 +155,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) NSButton *ircv3UseDisplayNamesCheck;
 @property (nonatomic, strong, nullable) NSButton *ircv3UseChosenColorsCheck;
 @property (nonatomic, strong, nullable) NSTextField *ircv3AvatarCacheLabel;
+@property (nonatomic, strong, nullable) NSView *contentViewMembershipEvents;
+@property (nonatomic, strong, nullable) NSPopUpButton *membershipEventVisibilityButton;
+@property (nonatomic, strong, nullable) NSPopUpButton *membershipEventWindowButton;
 @property (nonatomic, weak) IBOutlet NSButton *checkForUpdatesDontCheck;
 @property (nonatomic, weak) IBOutlet NSButton *checkForUpdatesAutomaticallyCheck;
 @property (nonatomic, weak) IBOutlet NSButton *checkForUpdatesAutomaticallyDownload;
@@ -410,6 +414,7 @@ NS_ASSUME_NONNULL_BEGIN
 		_de(_toolbarItemIndexFileTransfers, self.contentViewFileTransfers, _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexInlineMedia, self.contentViewInlineMedia, _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexIRCv3Privacy, [self ircv3PrivacyContentView], _toolbarItemIndexAdvanced)
+		_de(_toolbarItemIndexMembershipEvents, [self membershipEventsContentView], _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexLogLocation, self.contentViewLogLocation, _toolbarItemIndexAdvanced);
 		_de(_toolbarItemIndexDefaultIdentity, self.contentViewDefaultIdentity, _toolbarItemIndexAdvanced)
 		_de(_toolbarItemIndexDefaultIRCopMessages, self.contentViewDefaultIRCopMessages, _toolbarItemIndexAdvanced)
@@ -439,6 +444,98 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 
 #undef _de
+}
+
+#pragma mark -
+#pragma mark Join and Leave Messages
+
+- (NSView *)membershipEventsContentView
+{
+	if (self.contentViewMembershipEvents) {
+		[self membershipEventsLoadValues];
+
+		return self.contentViewMembershipEvents;
+	}
+
+	NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 670.0, 260.0)];
+
+	NSTextField *title = [NSTextField labelWithString:TXLocalizationNotNeeded(@"Join, part, quit and nickname messages:")];
+	title.font = [NSFont boldSystemFontOfSize:[NSFont systemFontSize]];
+
+	self.membershipEventVisibilityButton = [NSPopUpButton new];
+	[self.membershipEventVisibilityButton addItemsWithTitles:@[
+		TXLocalizationNotNeeded(@"Show all"),
+		TXLocalizationNotNeeded(@"Only from people active recently")
+	]];
+	self.membershipEventVisibilityButton.target = self;
+	self.membershipEventVisibilityButton.action = @selector(membershipEventPreferencesChanged:);
+
+	NSTextField *windowLabel = [NSTextField labelWithString:TXLocalizationNotNeeded(@"\u201CActive\u201D means they spoke in the last")];
+
+	self.membershipEventWindowButton = [NSPopUpButton new];
+	[self.membershipEventWindowButton addItemsWithTitles:@[
+		TXLocalizationNotNeeded(@"15 minutes"),
+		TXLocalizationNotNeeded(@"1 hour"),
+		TXLocalizationNotNeeded(@"1 day")
+	]];
+	self.membershipEventWindowButton.itemArray[0].tag = 15;
+	self.membershipEventWindowButton.itemArray[1].tag = 60;
+	self.membershipEventWindowButton.itemArray[2].tag = 1440;
+	self.membershipEventWindowButton.target = self;
+	self.membershipEventWindowButton.action = @selector(membershipEventPreferencesChanged:);
+
+	NSStackView *windowRow = [NSStackView stackViewWithViews:@[windowLabel, self.membershipEventWindowButton]];
+	windowRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+	windowRow.spacing = 8.0;
+
+	NSTextField *note = [NSTextField wrappingLabelWithString:TXLocalizationNotNeeded(@"Hidden events still update the member list. People you have a private conversation open with are always shown. Kicks and mode changes are not affected. To hide all of them, turn off join and leave messages in Style, or per channel in Channel Properties.")];
+	note.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+	note.textColor = [NSColor secondaryLabelColor];
+	note.preferredMaxLayoutWidth = 614.0;
+
+	NSStackView *stack = [NSStackView stackViewWithViews:@[title, self.membershipEventVisibilityButton, windowRow, note]];
+	stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+	stack.alignment = NSLayoutAttributeLeading;
+	stack.spacing = 10.0;
+	stack.translatesAutoresizingMaskIntoConstraints = NO;
+
+	[rootView addSubview:stack];
+
+	[NSLayoutConstraint activateConstraints:@[
+		[stack.topAnchor constraintEqualToAnchor:rootView.topAnchor constant:24.0],
+		[stack.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor constant:28.0],
+		[stack.trailingAnchor constraintEqualToAnchor:rootView.trailingAnchor constant:-28.0],
+		[stack.bottomAnchor constraintEqualToAnchor:rootView.bottomAnchor constant:-24.0],
+		/* Same width as the other panes so the Advanced toolbar item stays visible. */
+		[rootView.widthAnchor constraintEqualToConstant:670.0]
+	]];
+
+	self.contentViewMembershipEvents = rootView;
+
+	[self membershipEventsLoadValues];
+
+	return rootView;
+}
+
+- (void)membershipEventsLoadValues
+{
+	[self.membershipEventVisibilityButton selectItemAtIndex:(NSInteger)[TPCPreferences membershipEventVisibility]];
+
+	NSInteger minutes = (NSInteger)([TPCPreferences membershipEventActivityWindow] / 60.0);
+
+	if ([self.membershipEventWindowButton selectItemWithTag:minutes] == NO) {
+		[self.membershipEventWindowButton selectItemWithTag:60];
+	}
+
+	self.membershipEventWindowButton.enabled = ([TPCPreferences membershipEventVisibility] == 1);
+}
+
+- (void)membershipEventPreferencesChanged:(id)sender
+{
+	[TPCPreferences setMembershipEventVisibility:(NSUInteger)self.membershipEventVisibilityButton.indexOfSelectedItem];
+	[TPCPreferences setMembershipEventActivityWindow:(self.membershipEventWindowButton.selectedTag * 60.0)];
+
+	[self membershipEventsLoadValues];
 }
 
 #pragma mark -

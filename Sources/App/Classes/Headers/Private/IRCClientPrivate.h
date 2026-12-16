@@ -205,6 +205,10 @@ replyToMessageIdentifier:(nullable NSString *)replyToMessageIdentifier;
 - (BOOL)ircv3NicknameIsLocalUser:(NSString *)nickname;
 - (void)syncIRCv3RedactionsForChannel:(IRCChannel *)channel;
 
+/* Automatic reconnection stopped after a fatal error (login rejected, ban) until a manual connect. */
+@property (readonly) BOOL reconnectStoppedByFatalError;
+@property (readonly, copy, nullable) NSString *reconnectStoppedReason;
+
 /* IRCv3 draft/account-registration */
 @property (readonly) BOOL supportsIRCv3AccountRegistration;
 - (void)presentIRCv3AccountRegistrationPrompt;

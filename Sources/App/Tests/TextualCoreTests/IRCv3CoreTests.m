@@ -1281,4 +1281,127 @@
 	XCTAssertNil(IRCv3NextAwayCommentToRestoreOnDisconnect(YES, NO, NO, @"Lunch", @"bad\r\n"));
 }
 
+#pragma mark - Block 8: chat history on join
+
+- (void)testChatHistoryJoinReference
+{
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(NO, 0), @"*");
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(NO, 1797384000), @"*");
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(YES, 0), @"*");
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(YES, -5), @"*");
+
+	/* 2026-12-16T00:00:00Z */
+	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(YES, 1797379200), @"timestamp=2026-12-16T00:00:00.000Z");
+
+	IRCv3ChatHistoryRequest *request =
+	[IRCv3ChatHistoryRequest latestRequestForTarget:@"#ergo"
+										  reference:IRCv3ChatHistoryJoinReference(NO, 0)
+											  limit:IRCv3ChatHistoryDefaultLimit
+									 serverMaxLimit:0];
+	XCTAssertEqualObjects(request.arguments, (@[@"LATEST", @"#ergo", @"*", @"50"]));
+}
+
+#pragma mark - Block 8: membership event visibility
+
+- (void)testMembershipEventVisibility
+{
+	NSTimeInterval now = 10000.0;
+
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityAll, 0, now, 3600, NO));
+	XCTAssertFalse(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityNone, now - 1, now, 3600, YES));
+
+	XCTAssertFalse(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, 0, now, 3600, NO));
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 60, now, 3600, NO));
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 3600, now, 3600, NO));
+	XCTAssertFalse(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 3601, now, 3600, NO));
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, 0, now, 3600, YES));
+
+	/* Window 0 falls back to the default hour */
+	XCTAssertTrue(IRCShouldShowMembershipEvent(IRCMembershipEventVisibilityActivePeople, now - 1800, now, 0, NO));
+}
+
+- (void)testSpeakerActivityTracker
+{
+	IRCSpeakerActivityTracker *tracker = [[IRCSpeakerActivityTracker alloc] initWithCapacityPerTarget:2];
+
+	[tracker recordActivityForNickname:@"Ana" inTarget:@"#Madrid" atTime:100];
+	[tracker recordActivityForNickname:@"bob" inTarget:@"#madrid" atTime:200];
+	XCTAssertEqual([tracker lastActivityForNickname:@"ANA" inTarget:@"#madrid"], 100.0);
+	XCTAssertEqual([tracker lastActivityForNickname:@"carol" inTarget:@"#madrid"], 0.0);
+
+	/* Capacity 2: the least recently active (Ana) is dropped */
+	[tracker recordActivityForNickname:@"carol" inTarget:@"#madrid" atTime:300];
+	XCTAssertEqual([tracker lastActivityForNickname:@"ana" inTarget:@"#madrid"], 0.0);
+	XCTAssertEqual([tracker lastActivityForNickname:@"bob" inTarget:@"#madrid"], 200.0);
+
+	[tracker renameNickname:@"bob" to:@"Bobby"];
+	XCTAssertEqual([tracker lastActivityForNickname:@"bob" inTarget:@"#madrid"], 0.0);
+	XCTAssertEqual([tracker lastActivityForNickname:@"bobby" inTarget:@"#madrid"], 200.0);
+
+	[tracker renameTarget:@"#madrid" to:@"#madrid2"];
+	XCTAssertEqual([tracker lastActivityForNickname:@"carol" inTarget:@"#madrid2"], 300.0);
+
+	[tracker clearTarget:@"#madrid2"];
+	XCTAssertEqual([tracker lastActivityForNickname:@"carol" inTarget:@"#madrid2"], 0.0);
+}
+
+#pragma mark - Block 8: connection indicator
+
+- (void)testConnectionIndicator
+{
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(YES, YES, YES, YES), IRCConnectionIndicatorStateConnected);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, YES, YES, NO), IRCConnectionIndicatorStateConnecting);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, NO, YES, YES), IRCConnectionIndicatorStateReconnecting);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, NO, NO, YES), IRCConnectionIndicatorStateFailed);
+	XCTAssertEqual(IRCConnectionIndicatorStateMake(NO, NO, NO, NO), IRCConnectionIndicatorStateDisconnected);
+
+	NSSet *symbols = [NSSet setWithArray:@[IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateConnected),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateConnecting),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateReconnecting),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateFailed),
+										   IRCConnectionIndicatorSymbolName(IRCConnectionIndicatorStateDisconnected)]];
+	XCTAssertEqual(symbols.count, 5u);
+
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateConnected, YES, nil), @"Connected \u00B7 TLS");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateConnected, NO, nil), @"Connected \u00B7 Not encrypted");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateConnecting, YES, nil), @"Connecting\u2026");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateFailed, NO, @" Login rejected (465) "), @"Not reconnecting: Login rejected (465)");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateFailed, NO, nil), @"Not reconnecting");
+	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateDisconnected, YES, nil), @"Disconnected");
+}
+
+#pragma mark - Block 8: mentions
+
+- (void)testMentionStore
+{
+	IRCMentionStore *store = [[IRCMentionStore alloc] initWithCapacity:3];
+	NSDate *date = [NSDate dateWithTimeIntervalSince1970:1797379200];
+
+	XCTAssertNotNil([store recordMentionFromSender:@"carlota45" clientIdentifier:@"c1" serverLabel:@"hispano" targetName:@"#madrid" isPrivateConversation:NO text:@"Dalboz ¿sigues por aquí?" date:date]);
+	XCTAssertNotNil([store recordMentionFromSender:@"tiresi-as" clientIdentifier:@"c1" serverLabel:@"hispano" targetName:@"tiresi-as" isPrivateConversation:YES text:@"prueba 2" date:date]);
+	XCTAssertNotNil([store recordMentionFromSender:@"someone" clientIdentifier:@"c2" serverLabel:@"libera" targetName:@"#textual" isPrivateConversation:NO text:@"ping Dalboz" date:date]);
+	XCTAssertNil([store recordMentionFromSender:@"x" clientIdentifier:@"c2" serverLabel:@"libera" targetName:@"#textual" isPrivateConversation:NO text:@"" date:date]);
+
+	XCTAssertEqual(store.unreadCount, 3u);
+	XCTAssertEqualObjects([store mentionsMatchingFilter:nil unreadOnly:NO].firstObject.senderNickname, @"someone");
+
+	/* Capacity 3: the oldest is dropped */
+	[store recordMentionFromSender:@"ana" clientIdentifier:@"c1" serverLabel:@"hispano" targetName:@"#madrid" isPrivateConversation:NO text:@"hola Dalboz" date:date];
+	XCTAssertEqual([store mentionsMatchingFilter:nil unreadOnly:NO].count, 3u);
+	XCTAssertEqual([store mentionsMatchingFilter:@"carlota" unreadOnly:NO].count, 0u);
+
+	XCTAssertEqual([store mentionsMatchingFilter:@"LIBERA" unreadOnly:NO].count, 1u);
+	XCTAssertEqual([store mentionsMatchingFilter:@"aqui" unreadOnly:NO].count, 0u);
+
+	[store markReadForClientIdentifier:@"c1" targetName:@"#MADRID"];
+	XCTAssertEqual(store.unreadCount, 2u);
+	XCTAssertEqual([store mentionsMatchingFilter:nil unreadOnly:YES].count, 2u);
+
+	[store markAllRead];
+	XCTAssertEqual(store.unreadCount, 0u);
+
+	[store removeAll];
+	XCTAssertEqual([store mentionsMatchingFilter:nil unreadOnly:NO].count, 0u);
+}
+
 @end
