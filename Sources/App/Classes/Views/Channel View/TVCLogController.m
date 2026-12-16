@@ -1845,6 +1845,10 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 		classAttribute = @"event";
 	}
 
+	if ([logLine.rendererAttributes boolForKey:TVCLogRendererConfigurationServerHistoryAttribute]) {
+		classAttribute = [classAttribute stringByAppendingString:@" silicon-server-history"];
+	}
+
 	templateAttributes[@"lineClassAttribute"] = classAttribute;
 	templateAttributes[@"isGroupedWithPrevious"] = @(groupedWithPrevious);
 

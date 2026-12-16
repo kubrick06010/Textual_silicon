@@ -90,6 +90,7 @@ NSString * const TVCLogRendererConfigurationHighlightKeywordsAttribute = @"TVCLo
 NSString * const TVCLogRendererConfigurationExcludedKeywordsAttribute = @"TVCLogRendererConfigurationExcludedKeywordsAttribute";
 NSString * const TVCLogRendererConfigurationDoNotEscapeBodyAttribute = @"TVCLogRendererConfigurationDoNotEscapeBodyAttribute";
 NSString * const TVCLogRendererConfigurationForceHighlightAttribute = @"TVCLogRendererConfigurationForceHighlightAttribute";
+NSString * const TVCLogRendererConfigurationServerHistoryAttribute = @"TVCLogRendererConfigurationServerHistoryAttribute";
 
 NSString * const TVCLogRendererConfigurationAttributedStringPreferredFontAttribute = @"TVCLogRendererConfigurationAttributedStringPreferredFontAttribute";
 NSString * const TVCLogRendererConfigurationAttributedStringPreferredFontColorAttribute = @"TVCLogRendererConfigurationAttributedStringPreferredFontColorAttribute";

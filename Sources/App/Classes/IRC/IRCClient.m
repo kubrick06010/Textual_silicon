@@ -275,6 +275,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, copy, nullable) NSString *pendingRegistrationPassword;
 @property (nonatomic, assign) BOOL utf8OnlyNoticeShown;
 @property (nonatomic, assign) NSTimeInterval chatHistoryReferenceTimeAtConnect;
+@property (nonatomic, assign) NSUInteger chatHistoryBatchProcessingDepth;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
 @property (nonatomic, copy, nullable) NSString *reclaimMonitoredNickname;
 @property (nonatomic, strong) NSMutableSet<NSString *> *monitoredQueryNicknames;
@@ -6453,8 +6454,10 @@ completionBlock:completionBlock];
 	/* Renderer attributes */
 	NSMutableDictionary<NSString *, id> *rendererAttributesMutable = nil;
 
-	if (escapeMessage == NO || replyTargetsOwnMessage) {
-		rendererAttributesMutable = [NSMutableDictionary dictionaryWithCapacity:2];
+	BOOL isServerHistory = (self.chatHistoryBatchProcessingDepth > 0);
+
+	if (escapeMessage == NO || replyTargetsOwnMessage || isServerHistory) {
+		rendererAttributesMutable = [NSMutableDictionary dictionaryWithCapacity:3];
 
 		if (escapeMessage == NO) {
 			rendererAttributesMutable[TVCLogRendererConfigurationDoNotEscapeBodyAttribute] = @(YES);
@@ -6462,6 +6465,10 @@ completionBlock:completionBlock];
 
 		if (replyTargetsOwnMessage) {
 			rendererAttributesMutable[TVCLogRendererConfigurationForceHighlightAttribute] = @(YES);
+		}
+
+		if (isServerHistory) {
+			rendererAttributesMutable[TVCLogRendererConfigurationServerHistoryAttribute] = @(YES);
 		}
 	}
 
@@ -9792,6 +9799,51 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	return [messages copy];
 }
 
+/* The channel a chathistory batch replays into, when it carries at least one message. */
+- (nullable IRCChannel *)_channelForChatHistoryBatchMessage:(IRCMessageBatchMessage *)batchMessage
+{
+	NSParameterAssert(batchMessage != nil);
+
+	if ([batchMessage.batchType isEqualToStringIgnoringCase:@"chathistory"] == NO &&
+		[batchMessage.batchType isEqualToStringIgnoringCase:@"draft/chathistory"] == NO)
+	{
+		return nil;
+	}
+
+	NSString *targetName = batchMessage.batchParameters.firstObject;
+
+	if (targetName.length == 0) {
+		return nil;
+	}
+
+	BOOL carriesMessages = NO;
+
+	for (id queuedEntry in batchMessage.queuedEntries) {
+		if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
+			carriesMessages = YES;
+		} else if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
+			NSString *command = ((IRCMessage *)queuedEntry).command;
+
+			if ([command isEqualToString:@"PRIVMSG"] || [command isEqualToString:@"NOTICE"]) {
+				carriesMessages = YES;
+			}
+		}
+
+		if (carriesMessages) {
+			break;
+		}
+	}
+
+	if (carriesMessages == NO) {
+		return nil;
+	}
+
+	/* History for a private conversation is named after the other person. */
+	IRCChannel *channel = [self findChannel:targetName];
+
+	return channel;
+}
+
 - (void)recursivelyProcessBatchMessage:(IRCMessageBatchMessage *)batchMessage
 {
 	[self recursivelyProcessBatchMessage:batchMessage depth:0];
@@ -9913,12 +9965,27 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	if (handledAsMultiline == NO) {
 		NSArray *queuedEntries = batchMessage.queuedEntries;
 
+		/* IRCv3 draft/chathistory: frame replayed messages and mark them so they render dimmed. */
+		IRCChannel *historyChannel = [self _channelForChatHistoryBatchMessage:batchMessage];
+
+		if (historyChannel) {
+			[self printDebugInformation:TXLocalizationNotNeeded(@"History from the server") inChannel:historyChannel];
+
+			self.chatHistoryBatchProcessingDepth += 1;
+		}
+
 		for (id queuedEntry in queuedEntries) {
 			if ([queuedEntry isKindOfClass:[IRCMessage class]]) {
 				[self processIncomingMessage:queuedEntry];
 			} else if ([queuedEntry isKindOfClass:[IRCMessageBatchMessage class]]) {
 				[self recursivelyProcessBatchMessage:queuedEntry depth:(recursionDepth + 1)];
 			}
+		}
+
+		if (historyChannel) {
+			self.chatHistoryBatchProcessingDepth -= 1;
+
+			[self printDebugInformation:TXLocalizationNotNeeded(@"End of history from the server") inChannel:historyChannel];
 		}
 	}
 

@@ -1053,6 +1053,10 @@
 			".silicon-unsent-resend-btn:hover {",
 			"  opacity: 0.82;",
 			"}",
+			/* IRCv3 draft/chathistory: messages replayed by the server are dimmed */
+			"div.line.silicon-server-history {",
+			"  opacity: 0.62;",
+			"}",
 			/* IRCv3 draft/metadata-2 avatars (data: URIs only, provided by the app) */
 			".silicon-avatar {",
 			"  display: inline-block;",
