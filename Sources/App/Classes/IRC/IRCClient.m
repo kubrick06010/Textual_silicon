@@ -2069,6 +2069,35 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	[[TXSharedApplication sharedSpeechSynthesizer] speak:notification];
 }
 
+- (void)_recordMentionForEvent:(TXNotificationType)eventType target:(nullable IRCChannel *)target nickname:(nullable NSString *)nickname text:(nullable NSString *)text
+{
+	if (target == nil || nickname.length == 0 || text.length == 0 || [self nicknameIsMyself:nickname]) {
+		return;
+	}
+
+	BOOL isHighlight = (eventType == TXNotificationTypeHighlight);
+	BOOL isPrivateMessage = ((eventType == TXNotificationTypeNewPrivateMessage || eventType == TXNotificationTypePrivateMessage) && target.isPrivateMessage);
+
+	if (isHighlight == NO && isPrivateMessage == NO) {
+		return;
+	}
+
+	IRCMentionStore *store = [IRCMentionStore sharedStore];
+
+	[store recordMentionFromSender:nickname
+				  clientIdentifier:self.uniqueIdentifier
+					   serverLabel:self.networkNameAlt
+						targetName:target.name
+			 isPrivateConversation:target.isPrivateMessage
+							  text:text
+							  date:[NSDate date]];
+
+	/* Already reading that conversation. */
+	if (mainWindow().selectedChannel == target && mainWindow().isKeyWindow) {
+		[store markReadForClientIdentifier:self.uniqueIdentifier targetName:target.name];
+	}
+}
+
 - (BOOL)notifyText:(TXNotificationType)eventType lineType:(TVCLogLineType)lineType target:(IRCChannel *)target nickname:(NSString *)nickname text:(NSString *)text
 {
 	return [self notifyEvent:eventType lineType:lineType target:target nickname:nickname text:text userInfo:nil];
@@ -2116,6 +2145,9 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	if (policyResult == TXNotificationEventPolicyResultDrop) {
 		return NO;
 	}
+
+	/* Window › Mentions… collects highlights and private messages from every server. */
+	[self _recordMentionForEvent:eventType target:target nickname:nickname text:text];
 
 	if (policyResult == TXNotificationEventPolicyResultHandled) {
 		return YES;

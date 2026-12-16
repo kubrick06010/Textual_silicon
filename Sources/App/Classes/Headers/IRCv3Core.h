@@ -847,6 +847,48 @@ FOUNDATION_EXPORT NSString *IRCConnectionIndicatorDescription(IRCConnectionIndic
 															  BOOL isSecured,
 															  NSString * _Nullable failureReason);
 
+#pragma mark - Mentions (all servers)
+
+FOUNDATION_EXPORT NSNotificationName const IRCMentionStoreDidChangeNotification;
+FOUNDATION_EXPORT NSUInteger const IRCMentionStoreDefaultCapacity; // 500
+
+@interface IRCMentionRecord : NSObject
+@property (readonly, copy) NSString *identifier;
+@property (readonly, copy) NSString *clientIdentifier;
+@property (readonly, copy) NSString *serverLabel;
+@property (readonly, copy) NSString *targetName;
+@property (readonly) BOOL isPrivateConversation;
+@property (readonly, copy) NSString *senderNickname;
+@property (readonly, copy) NSString *text;
+@property (readonly, copy) NSDate *date;
+@property (readonly) BOOL isRead;
+@end
+
+/* Highlights and private messages from every server, newest first, bounded. Posts
+ IRCMentionStoreDidChangeNotification (object: the store) on the calling thread. */
+@interface IRCMentionStore : NSObject
+@property (readonly) NSUInteger unreadCount;
+
++ (instancetype)sharedStore;
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity NS_DESIGNATED_INITIALIZER;
+
+- (nullable IRCMentionRecord *)recordMentionFromSender:(NSString *)senderNickname
+									  clientIdentifier:(NSString *)clientIdentifier
+										   serverLabel:(NSString *)serverLabel
+											targetName:(NSString *)targetName
+								 isPrivateConversation:(BOOL)isPrivateConversation
+												  text:(NSString *)text
+												  date:(NSDate *)date;
+
+/* Case-insensitive filter on server, conversation, sender and text. */
+- (NSArray<IRCMentionRecord *> *)mentionsMatchingFilter:(nullable NSString *)filter unreadOnly:(BOOL)unreadOnly;
+
+- (void)markReadForClientIdentifier:(NSString *)clientIdentifier targetName:(NSString *)targetName;
+- (void)markAllRead;
+- (void)removeAll;
+@end
+
 #pragma mark - IRCv3 Pre-Away (draft/pre-away)
 
 /* Away message to restore after a reconnect, or nil when nothing should be restored. */

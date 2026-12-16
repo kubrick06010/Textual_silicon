@@ -1370,4 +1370,38 @@
 	XCTAssertEqualObjects(IRCConnectionIndicatorDescription(IRCConnectionIndicatorStateDisconnected, YES, nil), @"Disconnected");
 }
 
+#pragma mark - Block 8: mentions
+
+- (void)testMentionStore
+{
+	IRCMentionStore *store = [[IRCMentionStore alloc] initWithCapacity:3];
+	NSDate *date = [NSDate dateWithTimeIntervalSince1970:1797379200];
+
+	XCTAssertNotNil([store recordMentionFromSender:@"carlota45" clientIdentifier:@"c1" serverLabel:@"hispano" targetName:@"#madrid" isPrivateConversation:NO text:@"Dalboz ¿sigues por aquí?" date:date]);
+	XCTAssertNotNil([store recordMentionFromSender:@"tiresi-as" clientIdentifier:@"c1" serverLabel:@"hispano" targetName:@"tiresi-as" isPrivateConversation:YES text:@"prueba 2" date:date]);
+	XCTAssertNotNil([store recordMentionFromSender:@"someone" clientIdentifier:@"c2" serverLabel:@"libera" targetName:@"#textual" isPrivateConversation:NO text:@"ping Dalboz" date:date]);
+	XCTAssertNil([store recordMentionFromSender:@"x" clientIdentifier:@"c2" serverLabel:@"libera" targetName:@"#textual" isPrivateConversation:NO text:@"" date:date]);
+
+	XCTAssertEqual(store.unreadCount, 3u);
+	XCTAssertEqualObjects([store mentionsMatchingFilter:nil unreadOnly:NO].firstObject.senderNickname, @"someone");
+
+	/* Capacity 3: the oldest is dropped */
+	[store recordMentionFromSender:@"ana" clientIdentifier:@"c1" serverLabel:@"hispano" targetName:@"#madrid" isPrivateConversation:NO text:@"hola Dalboz" date:date];
+	XCTAssertEqual([store mentionsMatchingFilter:nil unreadOnly:NO].count, 3u);
+	XCTAssertEqual([store mentionsMatchingFilter:@"carlota" unreadOnly:NO].count, 0u);
+
+	XCTAssertEqual([store mentionsMatchingFilter:@"LIBERA" unreadOnly:NO].count, 1u);
+	XCTAssertEqual([store mentionsMatchingFilter:@"aqui" unreadOnly:NO].count, 0u);
+
+	[store markReadForClientIdentifier:@"c1" targetName:@"#MADRID"];
+	XCTAssertEqual(store.unreadCount, 2u);
+	XCTAssertEqual([store mentionsMatchingFilter:nil unreadOnly:YES].count, 2u);
+
+	[store markAllRead];
+	XCTAssertEqual(store.unreadCount, 0u);
+
+	[store removeAll];
+	XCTAssertEqual([store mentionsMatchingFilter:nil unreadOnly:NO].count, 0u);
+}
+
 @end

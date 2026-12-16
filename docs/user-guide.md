@@ -122,6 +122,14 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
 
 In busy channels, **Preferences › Advanced › Join and Leave Messages** can show join, part, quit and nickname messages **only from people active recently** (who spoke in the last 15 minutes, hour or day). People you have a private conversation open with are always shown, hidden events still update the member list, and kicks and mode changes are not affected. The existing switches to hide all of them (in Style, or per channel in Channel Properties) keep working.
 
+## Mentions
+
+**Window › Mentions…** lists your highlights and private messages from every server, newest first, with the server, the channel or private conversation, the time and the message. Filter by text, show **Unread only**, or **Mark All as Read**. Double-click a mention to open its conversation; opening a conversation also marks its mentions as read. The list is kept in memory for the current session (up to 500 entries).
+
+## Connection state in the sidebar
+
+Each server in the sidebar shows its state before its name: a filled dot when connected, a dashed ring while connecting, a ring with a centre while waiting to reconnect, an empty ring when disconnected, and an exclamation mark when automatic reconnection stopped after a fatal error (for example a rejected login or a ban). While connected, a closed padlock means the connection uses TLS and an amber open padlock means it is not encrypted. Hover over the server for details.
+
 ## Reliability and macOS productivity
 
 - **Wake-aware reconnection and backoff:** automatic reconnection uses progressive exponential backoff (20 s up to 5 minutes), defers timers that fire while your Mac is sleeping until ~8 seconds after wake, and stops automatically on fatal authentication rejections or server bans (`464`, `465`, `902`, K-line/G-line/flood errors) until you manually reconnect.

@@ -5644,4 +5644,207 @@ NSString *IRCConnectionIndicatorDescription(IRCConnectionIndicatorState state, B
 	return @"Disconnected";
 }
 
+#pragma mark - Mentions (all servers)
+
+NSNotificationName const IRCMentionStoreDidChangeNotification = @"IRCMentionStoreDidChangeNotification";
+NSUInteger const IRCMentionStoreDefaultCapacity = 500;
+
+@interface IRCMentionRecord ()
+@property (readwrite, copy) NSString *identifier;
+@property (readwrite, copy) NSString *clientIdentifier;
+@property (readwrite, copy) NSString *serverLabel;
+@property (readwrite, copy) NSString *targetName;
+@property (readwrite) BOOL isPrivateConversation;
+@property (readwrite, copy) NSString *senderNickname;
+@property (readwrite, copy) NSString *text;
+@property (readwrite, copy) NSDate *date;
+@property (readwrite) BOOL isRead;
+@end
+
+@implementation IRCMentionRecord
+@end
+
+@interface IRCMentionStore ()
+@property (nonatomic, assign) NSUInteger capacity;
+@property (nonatomic, strong) NSMutableArray<IRCMentionRecord *> *records; // newest first
+@end
+
+@implementation IRCMentionStore
+
++ (instancetype)sharedStore
+{
+	static IRCMentionStore *sharedStore = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		sharedStore = [IRCMentionStore new];
+	});
+
+	return sharedStore;
+}
+
+- (instancetype)init
+{
+	return [self initWithCapacity:IRCMentionStoreDefaultCapacity];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity
+{
+	if ((self = [super init])) {
+		self.capacity = MAX(capacity, (NSUInteger)1);
+		self.records = [NSMutableArray array];
+	}
+
+	return self;
+}
+
+- (void)_postDidChange
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:IRCMentionStoreDidChangeNotification object:self];
+}
+
+- (NSUInteger)unreadCount
+{
+	@synchronized (self) {
+		NSUInteger count = 0;
+
+		for (IRCMentionRecord *record in self.records) {
+			if (record.isRead == NO) {
+				count += 1;
+			}
+		}
+
+		return count;
+	}
+}
+
+- (nullable IRCMentionRecord *)recordMentionFromSender:(NSString *)senderNickname
+									  clientIdentifier:(NSString *)clientIdentifier
+										   serverLabel:(NSString *)serverLabel
+											targetName:(NSString *)targetName
+								 isPrivateConversation:(BOOL)isPrivateConversation
+												  text:(NSString *)text
+												  date:(NSDate *)date
+{
+	NSParameterAssert(senderNickname != nil);
+	NSParameterAssert(clientIdentifier != nil);
+	NSParameterAssert(serverLabel != nil);
+	NSParameterAssert(targetName != nil);
+	NSParameterAssert(text != nil);
+	NSParameterAssert(date != nil);
+
+	if (clientIdentifier.length == 0 || targetName.length == 0 || text.length == 0) {
+		return nil;
+	}
+
+	IRCMentionRecord *record = [IRCMentionRecord new];
+
+	record.identifier = [NSUUID UUID].UUIDString;
+	record.clientIdentifier = clientIdentifier;
+	record.serverLabel = serverLabel;
+	record.targetName = targetName;
+	record.isPrivateConversation = isPrivateConversation;
+	record.senderNickname = senderNickname;
+	record.text = text;
+	record.date = date;
+
+	@synchronized (self) {
+		[self.records insertObject:record atIndex:0];
+
+		while (self.records.count > self.capacity) {
+			[self.records removeLastObject];
+		}
+	}
+
+	[self _postDidChange];
+
+	return record;
+}
+
+- (NSArray<IRCMentionRecord *> *)mentionsMatchingFilter:(nullable NSString *)filter unreadOnly:(BOOL)unreadOnly
+{
+	NSString *needle = [filter stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	NSArray<IRCMentionRecord *> *snapshot = nil;
+
+	@synchronized (self) {
+		snapshot = [self.records copy];
+	}
+
+	NSMutableArray<IRCMentionRecord *> *matches = [NSMutableArray arrayWithCapacity:snapshot.count];
+
+	for (IRCMentionRecord *record in snapshot) {
+		if (unreadOnly && record.isRead) {
+			continue;
+		}
+
+		if (needle.length > 0) {
+			NSString *haystack = [NSString stringWithFormat:@"%@\n%@\n%@\n%@", record.serverLabel, record.targetName, record.senderNickname, record.text];
+
+			if ([haystack rangeOfString:needle options:(NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch)].location == NSNotFound) {
+				continue;
+			}
+		}
+
+		[matches addObject:record];
+	}
+
+	return [matches copy];
+}
+
+- (void)markReadForClientIdentifier:(NSString *)clientIdentifier targetName:(NSString *)targetName
+{
+	NSParameterAssert(clientIdentifier != nil);
+	NSParameterAssert(targetName != nil);
+
+	BOOL changed = NO;
+
+	@synchronized (self) {
+		for (IRCMentionRecord *record in self.records) {
+			if (record.isRead == NO &&
+				[record.clientIdentifier isEqualToString:clientIdentifier] &&
+				[record.targetName caseInsensitiveCompare:targetName] == NSOrderedSame)
+			{
+				record.isRead = YES;
+
+				changed = YES;
+			}
+		}
+	}
+
+	if (changed) {
+		[self _postDidChange];
+	}
+}
+
+- (void)markAllRead
+{
+	BOOL changed = NO;
+
+	@synchronized (self) {
+		for (IRCMentionRecord *record in self.records) {
+			if (record.isRead == NO) {
+				record.isRead = YES;
+
+				changed = YES;
+			}
+		}
+	}
+
+	if (changed) {
+		[self _postDidChange];
+	}
+}
+
+- (void)removeAll
+{
+	@synchronized (self) {
+		[self.records removeAllObjects];
+	}
+
+	[self _postDidChange];
+}
+
+@end
+
 NS_ASSUME_NONNULL_END

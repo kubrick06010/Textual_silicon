@@ -82,6 +82,7 @@
 #import "TXMasterControllerPrivate.h"
 #import "TXWindowControllerPrivate.h"
 #import "TXMenuControllerPrivate.h"
+#import "IRCv3Core.h"
 
 #if TEXTUAL_BUILT_WITH_SPARKLE_ENABLED == 1
 #import <Sparkle/Sparkle.h>
@@ -142,6 +143,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 	[self setupOtherServices];
 
+	[self setupMentionsMenuItem];
+
 	[RZNotificationCenter() addObserver:self selector:@selector(menuItemWillPerformedAction:) name:NSMenuWillSendActionNotification object:nil];
 	[RZNotificationCenter() addObserver:self selector:@selector(menuItemPerformedAction:) name:NSMenuDidSendActionNotification object:nil];
 
@@ -165,8 +168,37 @@ NS_ASSUME_NONNULL_BEGIN
 	[self.fileTransferController clearIPAddress];
 }
 
+- (void)setupMentionsMenuItem
+{
+	NSMenu *windowMenu = self.mainMenuWindowMenuItem.submenu;
+
+	if (windowMenu == nil) {
+		return;
+	}
+
+	NSMenuItem *mentionsItem = [[NSMenuItem alloc] initWithTitle:TXLocalizationNotNeeded(@"Mentions\u2026")
+														  action:@selector(showMentionsWindow:)
+												   keyEquivalent:@""];
+
+	mentionsItem.target = [TXMentionsWindowController sharedController];
+
+	NSInteger insertionIndex = MIN((NSInteger)3, windowMenu.numberOfItems);
+
+	[windowMenu insertItem:[NSMenuItem separatorItem] atIndex:insertionIndex];
+	[windowMenu insertItem:mentionsItem atIndex:(insertionIndex + 1)];
+}
+
 - (void)mainWindowSelectionChanged:(NSNotification *)notification
 {
+	/* Opening a conversation reads its mentions. */
+	IRCClient *selectedClient = mainWindow().selectedClient;
+	IRCChannel *selectedChannel = mainWindow().selectedChannel;
+
+	if (selectedClient != nil && selectedChannel != nil) {
+		[[IRCMentionStore sharedStore] markReadForClientIdentifier:selectedClient.uniqueIdentifier
+														targetName:selectedChannel.name];
+	}
+
 	if (self.menuIsOpen == NO) {
 		[self resetSelectedItems];
 	}
@@ -3814,6 +3846,247 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)showWelcomeSheet:(id)sender
 {
 	[menuController() showWelcomeSheet:sender];
+}
+
+@end
+
+#pragma mark -
+#pragma mark Mentions Window
+
+@interface TXMentionsWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSWindowDelegate>
+@property (nonatomic, strong, nullable) NSPanel *panel;
+@property (nonatomic, strong, nullable) NSTableView *tableView;
+@property (nonatomic, strong, nullable) NSSearchField *filterField;
+@property (nonatomic, strong, nullable) NSButton *unreadOnlyCheck;
+@property (nonatomic, strong, nullable) NSTextField *summaryLabel;
+@property (nonatomic, copy) NSArray<IRCMentionRecord *> *visibleMentions;
+@property (nonatomic, strong) NSDateFormatter *dateFormatter;
+@end
+
+@implementation TXMentionsWindowController
+
++ (instancetype)sharedController
+{
+	static TXMentionsWindowController *sharedController = nil;
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		sharedController = [TXMentionsWindowController new];
+	});
+
+	return sharedController;
+}
+
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		self.visibleMentions = @[];
+
+		self.dateFormatter = [NSDateFormatter new];
+		self.dateFormatter.dateStyle = NSDateFormatterShortStyle;
+		self.dateFormatter.timeStyle = NSDateFormatterShortStyle;
+		self.dateFormatter.doesRelativeDateFormatting = YES;
+
+		[[NSNotificationCenter defaultCenter] addObserver:self
+												 selector:@selector(mentionsDidChange:)
+													 name:IRCMentionStoreDidChangeNotification
+												   object:nil];
+	}
+
+	return self;
+}
+
+- (void)buildPanel
+{
+	NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 560.0, 480.0)
+												styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskUtilityWindow)
+												  backing:NSBackingStoreBuffered
+													defer:YES];
+
+	panel.title = TXLocalizationNotNeeded(@"Mentions");
+	panel.releasedWhenClosed = NO;
+	panel.hidesOnDeactivate = NO;
+	panel.minSize = NSMakeSize(420.0, 260.0);
+	panel.delegate = self;
+
+	NSView *contentView = panel.contentView;
+
+	self.filterField = [NSSearchField new];
+	self.filterField.placeholderString = TXLocalizationNotNeeded(@"Filter");
+	self.filterField.delegate = self;
+	self.filterField.target = self;
+	self.filterField.action = @selector(filterChanged:);
+
+	self.unreadOnlyCheck = [NSButton checkboxWithTitle:TXLocalizationNotNeeded(@"Unread only") target:self action:@selector(filterChanged:)];
+
+	NSStackView *topRow = [NSStackView stackViewWithViews:@[self.filterField, self.unreadOnlyCheck]];
+	topRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+	topRow.spacing = 10.0;
+
+	self.tableView = [NSTableView new];
+	self.tableView.headerView = nil;
+	self.tableView.usesAutomaticRowHeights = YES;
+	self.tableView.dataSource = self;
+	self.tableView.delegate = self;
+	self.tableView.target = self;
+	self.tableView.doubleAction = @selector(openSelectedMention:);
+	self.tableView.style = NSTableViewStyleFullWidth;
+
+	NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"mention"];
+	column.resizingMask = NSTableColumnAutoresizingMask;
+	[self.tableView addTableColumn:column];
+
+	NSScrollView *scrollView = [NSScrollView new];
+	scrollView.documentView = self.tableView;
+	scrollView.hasVerticalScroller = YES;
+	scrollView.borderType = NSNoBorder;
+
+	self.summaryLabel = [NSTextField labelWithString:@""];
+	self.summaryLabel.textColor = [NSColor secondaryLabelColor];
+	self.summaryLabel.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+
+	NSButton *markAllButton = [NSButton buttonWithTitle:TXLocalizationNotNeeded(@"Mark All as Read") target:self action:@selector(markAllAsRead:)];
+
+	NSView *spacer = [NSView new];
+	[spacer setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	NSStackView *bottomRow = [NSStackView stackViewWithViews:@[self.summaryLabel, spacer, markAllButton]];
+	bottomRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+
+	for (NSView *view in @[topRow, scrollView, bottomRow]) {
+		view.translatesAutoresizingMaskIntoConstraints = NO;
+
+		[contentView addSubview:view];
+	}
+
+	[NSLayoutConstraint activateConstraints:@[
+		[topRow.topAnchor constraintEqualToAnchor:contentView.topAnchor constant:10.0],
+		[topRow.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:12.0],
+		[topRow.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-12.0],
+		[scrollView.topAnchor constraintEqualToAnchor:topRow.bottomAnchor constant:8.0],
+		[scrollView.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor],
+		[scrollView.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor],
+		[bottomRow.topAnchor constraintEqualToAnchor:scrollView.bottomAnchor constant:8.0],
+		[bottomRow.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:12.0],
+		[bottomRow.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-12.0],
+		[bottomRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-10.0]
+	]];
+
+	[panel center];
+
+	self.panel = panel;
+}
+
+- (void)showMentionsWindow:(nullable id)sender
+{
+	if (self.panel == nil) {
+		[self buildPanel];
+	}
+
+	[self reloadMentions];
+
+	[self.panel makeKeyAndOrderFront:nil];
+}
+
+- (void)reloadMentions
+{
+	if (self.panel == nil) {
+		return;
+	}
+
+	IRCMentionStore *store = [IRCMentionStore sharedStore];
+
+	BOOL unreadOnly = (self.unreadOnlyCheck.state == NSControlStateValueOn);
+
+	self.visibleMentions = [store mentionsMatchingFilter:self.filterField.stringValue unreadOnly:unreadOnly];
+
+	[self.tableView reloadData];
+
+	NSUInteger total = [store mentionsMatchingFilter:nil unreadOnly:NO].count;
+
+	self.summaryLabel.stringValue = [NSString stringWithFormat:TXLocalizationNotNeeded(@"%lu mentions \u00B7 %lu unread"),
+									 (unsigned long)total, (unsigned long)store.unreadCount];
+}
+
+- (void)mentionsDidChange:(NSNotification *)notification
+{
+	XRPerformBlockAsynchronouslyOnMainQueue(^{
+		[self reloadMentions];
+	});
+}
+
+- (void)filterChanged:(id)sender
+{
+	[self reloadMentions];
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification
+{
+	[self reloadMentions];
+}
+
+- (void)markAllAsRead:(id)sender
+{
+	[[IRCMentionStore sharedStore] markAllRead];
+}
+
+- (void)openSelectedMention:(id)sender
+{
+	NSInteger row = self.tableView.clickedRow;
+
+	if (row < 0 || row >= (NSInteger)self.visibleMentions.count) {
+		return;
+	}
+
+	IRCMentionRecord *mention = self.visibleMentions[row];
+
+	IRCClient *client = [worldController() findClientWithId:mention.clientIdentifier];
+
+	IRCChannel *channel = [client findChannel:mention.targetName];
+
+	if (channel == nil) {
+		NSBeep();
+
+		return;
+	}
+
+	[[IRCMentionStore sharedStore] markReadForClientIdentifier:mention.clientIdentifier targetName:mention.targetName];
+
+	[mainWindow() select:channel];
+
+	[mainWindow() makeKeyAndOrderFront:nil];
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView
+{
+	return (NSInteger)self.visibleMentions.count;
+}
+
+- (nullable NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row
+{
+	IRCMentionRecord *mention = self.visibleMentions[row];
+
+	NSString *conversation = (mention.isPrivateConversation
+							  ? [NSString stringWithFormat:TXLocalizationNotNeeded(@"private \u00B7 %@"), mention.targetName]
+							  : mention.targetName);
+
+	NSTextField *metaLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%@ \u00B7 %@ \u2014 %@",
+														   mention.serverLabel, conversation, [self.dateFormatter stringFromDate:mention.date]]];
+	metaLabel.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+	metaLabel.textColor = [NSColor secondaryLabelColor];
+
+	NSTextField *textLabel = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"<%@> %@", mention.senderNickname, mention.text]];
+	textLabel.font = (mention.isRead ? [NSFont systemFontOfSize:[NSFont systemFontSize]] : [NSFont boldSystemFontOfSize:[NSFont systemFontSize]]);
+	textLabel.maximumNumberOfLines = 3;
+	textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+
+	NSStackView *cell = [NSStackView stackViewWithViews:@[metaLabel, textLabel]];
+	cell.orientation = NSUserInterfaceLayoutOrientationVertical;
+	cell.alignment = NSLayoutAttributeLeading;
+	cell.spacing = 2.0;
+	cell.edgeInsets = NSEdgeInsetsMake(6.0, 6.0, 6.0, 6.0);
+
+	return cell;
 }
 
 @end
