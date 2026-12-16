@@ -276,6 +276,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, assign) BOOL utf8OnlyNoticeShown;
 @property (nonatomic, assign) NSTimeInterval chatHistoryReferenceTimeAtConnect;
 @property (nonatomic, assign) NSUInteger chatHistoryBatchProcessingDepth;
+@property (nonatomic, assign) BOOL echoMessageAwaitingMessageTags;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
 @property (nonatomic, copy, nullable) NSString *reclaimMonitoredNickname;
 @property (nonatomic, strong) NSMutableSet<NSString *> *monitoredQueryNicknames;
@@ -6815,6 +6816,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	self.pendingRegistrationAccountName = nil;
 	self.pendingRegistrationPassword = nil;
 	self.utf8OnlyNoticeShown = NO;
+	self.echoMessageAwaitingMessageTags = NO;
 
 	self.userIsAway = NO;
 	self.userIsIRCop = NO;
@@ -10649,6 +10651,26 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 	if ([self isCapabilitySupported:token.name] == NO) {
 		return;
+	}
+
+	/* echo-message is only useful with message-tags (it gives our own messages
+	 their msgid). CAP LS may list them in any order, so wait for message-tags. */
+	if ([token.name isEqualToStringIgnoringCase:@"echo-message"] &&
+		[self isCapabilityAdvertised:@"message-tags"] == NO)
+	{
+		self.echoMessageAwaitingMessageTags = YES;
+
+		return;
+	}
+
+	if ([token.name isEqualToStringIgnoringCase:@"message-tags"] && self.echoMessageAwaitingMessageTags) {
+		self.echoMessageAwaitingMessageTags = NO;
+
+		if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityEchoMessage] == NO &&
+			IRCv3IsCapabilityDisabled(@"echo-message", self.config.disabledCapabilities) == NO)
+		{
+			[self.capabilityNegotiator enqueueRequestForCapabilityNamed:@"echo-message"];
+		}
 	}
 
 	if ([token.name isEqualToStringIgnoringCase:@"sasl"]) {
