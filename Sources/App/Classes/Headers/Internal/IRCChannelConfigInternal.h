@@ -45,7 +45,8 @@ NS_ASSUME_NONNULL_BEGIN
 	BOOL _autoJoin;
 	BOOL _ignoreGeneralEventMessages;
 	BOOL _ignoreHighlights;
-	BOOL _disableTypingIndicators;
+	BOOL _hideTypingIndicators;
+	BOOL _disableSendingTypingIndicators;
 	BOOL _inlineMediaDisabled;
 	BOOL _inlineMediaEnabled;
 	BOOL _pushNotifications;

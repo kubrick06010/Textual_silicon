@@ -122,6 +122,10 @@ Textual Silicon negotiates modern IRCv3 capabilities automatically when advertis
 
 In busy channels, **Preferences › Advanced › Join and Leave Messages** can show join, part, quit and nickname messages **only from people active recently** (who spoke in the last 15 minutes, hour or day). People you have a private conversation open with are always shown, hidden events still update the member list, and kicks and mode changes are not affected. The existing switches to hide all of them (in Style, or per channel in Channel Properties) keep working.
 
+## Typing indicators
+
+On servers that support `message-tags`, Textual can show who is typing in the current conversation and let others see when you are typing. Both are set for all servers in **Preferences › Behavior** (**Show when others are typing** and **Notify others when you are typing**). Each channel can turn either one off on its own in **Channel Properties › General**: **Don’t show when others are typing** and **Don’t notify others when I’m typing**. A channel can only turn them off; it cannot turn on what is off in Preferences. From the input field, `/typing channel display off` and `/typing channel send off` do the same for the current channel (`on` turns them back), and `/typing channel off` turns both off.
+
 ## Mentions
 
 **Window › Mentions…** lists your highlights and private messages from every server, newest first, with the server, the channel or private conversation, the time and the message. Filter by text, show **Unread only**, or **Mark All as Read**. Double-click a mention to open its conversation; opening a conversation also marks its mentions as read. The list is kept in memory for the current session (up to 500 entries).

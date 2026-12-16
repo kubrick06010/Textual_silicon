@@ -1968,6 +1968,30 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 		}
 	}
 
+	if (tokens.count == 4 && [tokens[1] isEqualToString:@"channel"] && channel != nil) {
+		NSString *direction = tokens[2];
+		NSString *value = tokens[3];
+		BOOL enable = ([value isEqualToString:@"on"] || [value isEqualToString:@"1"] || [value isEqualToString:@"yes"]);
+		BOOL disable = ([value isEqualToString:@"off"] || [value isEqualToString:@"0"] || [value isEqualToString:@"no"]);
+
+		if (enable || disable) {
+			if ([direction isEqualToString:@"send"]) {
+				[client setSendingTypingIndicatorsDisabled:disable forChannel:channel];
+				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: sending %@.", channel.name, (enable ? @"enabled" : @"disabled")]
+									inChannel:channel];
+
+				return YES;
+			} else if ([direction isEqualToString:@"display"]) {
+				[client setTypingIndicatorsHidden:disable forChannel:channel];
+				[self updateTypingIndicator];
+				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: display %@.", channel.name, (enable ? @"enabled" : @"disabled")]
+									inChannel:channel];
+
+				return YES;
+			}
+		}
+	}
+
 	if (tokens.count == 3) {
 		NSString *scope = tokens[1];
 		NSString *value = tokens[2];
@@ -1988,6 +2012,7 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 				return YES;
 			} else if ([scope isEqualToString:@"channel"] && channel != nil) {
 				[client setTypingIndicatorsDisabled:disable forChannel:channel];
+				[self updateTypingIndicator];
 				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: %@.", channel.name, (enable ? @"enabled" : @"disabled")]
 									inChannel:channel];
 
@@ -2000,13 +2025,14 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 	BOOL displayEnabled = [TPCPreferences displayTypingIndicators];
 	BOOL capEnabled = [client isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags];
 	NSString *channelState = (channel != nil)
-		? [NSString stringWithFormat:@"%@, channel %@: %@",
+		? [NSString stringWithFormat:@"%@, channel %@: send %@, display %@",
 		   (capEnabled ? @"message-tags negotiated" : @"message-tags unavailable"),
 		   channel.name,
-		   (channel.config.disableTypingIndicators ? @"disabled" : @"enabled")]
+		   (channel.config.disableSendingTypingIndicators ? @"off" : @"on"),
+		   (channel.config.hideTypingIndicators ? @"off" : @"on")]
 		: (capEnabled ? @"message-tags negotiated" : @"message-tags unavailable");
 
-	NSString *summary = [NSString stringWithFormat:@"IRCv3 typing — send: %@, display: %@ (%@). Usage: /typing [send|display|channel] [on|off]",
+	NSString *summary = [NSString stringWithFormat:@"IRCv3 typing — send: %@, display: %@ (%@). Usage: /typing [send|display|channel [send|display]] [on|off]",
 						 (sendEnabled ? @"on" : @"off"),
 						 (displayEnabled ? @"on" : @"off"),
 						 channelState];

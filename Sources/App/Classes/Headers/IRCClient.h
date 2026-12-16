@@ -45,7 +45,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class IRCChannel, IRCClientConfig, IRCHighlightLogEntry, IRCISupportInfo;
+@class IRCChannel, IRCChannelConfig, IRCClientConfig, IRCHighlightLogEntry, IRCISupportInfo;
 @class IRCAddressBookEntry, IRCMessage, IRCServer, IRCUser;
 
 typedef NS_ENUM(NSUInteger, IRCClientConnectMode) {
@@ -365,7 +365,14 @@ TEXTUAL_EXTERN NSNotificationName const IRCClientReplyDraftDidChangeNotification
 - (nullable NSString *)typingIndicatorForChannel:(IRCChannel *)channel;
 - (void)handleTypingInputTextChanged:(nullable NSString *)inputText inChannel:(IRCChannel *)channel;
 - (void)handleTypingInputClearedOrSentInChannel:(IRCChannel *)channel;
-- (void)setTypingIndicatorsDisabled:(BOOL)disabled forChannel:(IRCChannel *)channel;
+- (void)setTypingIndicatorsDisabled:(BOOL)disabled forChannel:(IRCChannel *)channel; // Showing and sending
+- (void)setTypingIndicatorsHidden:(BOOL)hidden forChannel:(IRCChannel *)channel; // Showing others typing
+- (void)setSendingTypingIndicatorsDisabled:(BOOL)disabled forChannel:(IRCChannel *)channel; // Sending our own typing
+
+/* Applies a new channel configuration and its typing indicator side effects:
+ a pending "typing" state is ended when sending is turned off, and indicators
+ already shown are cleared when showing is turned off. */
+- (void)updateConfig:(IRCChannelConfig *)config forChannelApplyingTypingIndicators:(IRCChannel *)channel;
 
 /* -config may not always reflect the current state of the client.
  * This is because its too costly to mutate it for stuff that changes
