@@ -59,6 +59,8 @@ NS_ASSUME_NONNULL_BEGIN
 	  @"ignoreGeneralEventMessages"	: @(NO),
 	  @"ignoreHighlights" : @(NO),
 	  @"disableTypingIndicators" : @(NO),
+	  @"disableSendingTypingIndicators" : @(NO),
+	  @"hideTypingIndicators" : @(NO),
 	  @"inlineMediaEnabled" : @(NO),
 	  @"inlineMediaDisabled" : @(NO),
 	  @"pushNotifications" : @(YES),
@@ -138,7 +140,21 @@ NS_ASSUME_NONNULL_BEGIN
 	[defaultsMutable assignBoolTo:&self->_autoJoin forKey:@"autoJoin"];
 	[defaultsMutable assignBoolTo:&self->_ignoreGeneralEventMessages forKey:@"ignoreGeneralEventMessages"];
 	[defaultsMutable assignBoolTo:&self->_ignoreHighlights forKey:@"ignoreHighlights"];
-	[defaultsMutable assignBoolTo:&self->_disableTypingIndicators forKey:@"disableTypingIndicators"];
+	[defaultsMutable assignBoolTo:&self->_hideTypingIndicators forKey:@"hideTypingIndicators"];
+	[defaultsMutable assignBoolTo:&self->_disableSendingTypingIndicators forKey:@"disableSendingTypingIndicators"];
+
+	/* Migrate typing indicators */
+	/* A single "disableTypingIndicators" switch used to turn off both
+	 sending and showing typing indicators. It is now two switches.
+	 The old key is still written (as both switches being on) so that
+	 an older version keeps honoring that case. */
+	if (dic[@"hideTypingIndicators"] == nil &&
+		dic[@"disableSendingTypingIndicators"] == nil &&
+		[dic boolForKey:@"disableTypingIndicators"])
+	{
+		self->_hideTypingIndicators = YES;
+		self->_disableSendingTypingIndicators = YES;
+	}
 	[defaultsMutable assignBoolTo:&self->_inlineMediaDisabled forKey:@"inlineMediaDisabled"];
 	[defaultsMutable assignBoolTo:&self->_inlineMediaEnabled forKey:@"inlineMediaEnabled"];
 
@@ -217,6 +233,8 @@ NS_ASSUME_NONNULL_BEGIN
 		[dic setBool:self.ignoreGeneralEventMessages forKey:@"ignoreGeneralEventMessages"];
 		[dic setBool:self.ignoreHighlights forKey:@"ignoreHighlights"];
 		[dic setBool:self.disableTypingIndicators forKey:@"disableTypingIndicators"];
+		[dic setBool:self.hideTypingIndicators forKey:@"hideTypingIndicators"];
+		[dic setBool:self.disableSendingTypingIndicators forKey:@"disableSendingTypingIndicators"];
 
 		[dic setBool:self.inlineMediaDisabled forKey:@"inlineMediaDisabled"];
 		[dic setBool:self.inlineMediaEnabled forKey:@"inlineMediaEnabled"];
@@ -234,6 +252,11 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 
 	return [dic dictionaryByRemovingDefaults:self->_defaults allowEmptyValues:YES];
+}
+
+- (BOOL)disableTypingIndicators
+{
+	return (self->_hideTypingIndicators && self->_disableSendingTypingIndicators);
 }
 
 - (BOOL)isEqual:(id)object
@@ -453,6 +476,8 @@ NS_ASSUME_NONNULL_BEGIN
 @dynamic defaultTopic;
 @dynamic ignoreGeneralEventMessages;
 @dynamic ignoreHighlights;
+@dynamic hideTypingIndicators;
+@dynamic disableSendingTypingIndicators;
 @dynamic disableTypingIndicators;
 @dynamic inlineMediaDisabled;
 @dynamic inlineMediaEnabled;
@@ -498,11 +523,24 @@ NS_ASSUME_NONNULL_BEGIN
 	}
 }
 
+- (void)setHideTypingIndicators:(BOOL)hideTypingIndicators
+{
+	if (self->_hideTypingIndicators != hideTypingIndicators) {
+		self->_hideTypingIndicators = hideTypingIndicators;
+	}
+}
+
+- (void)setDisableSendingTypingIndicators:(BOOL)disableSendingTypingIndicators
+{
+	if (self->_disableSendingTypingIndicators != disableSendingTypingIndicators) {
+		self->_disableSendingTypingIndicators = disableSendingTypingIndicators;
+	}
+}
+
 - (void)setDisableTypingIndicators:(BOOL)disableTypingIndicators
 {
-	if (self->_disableTypingIndicators != disableTypingIndicators) {
-		self->_disableTypingIndicators = disableTypingIndicators;
-	}
+	self.hideTypingIndicators = disableTypingIndicators;
+	self.disableSendingTypingIndicators = disableTypingIndicators;
 }
 
 - (void)setInlineMediaDisabled:(BOOL)inlineMediaDisabled

@@ -16555,7 +16555,7 @@ present_error:
 	}
 
 	IRCChannel *channel = [self findChannel:targetName];
-	BOOL channelDisabled = (channel != nil && channel.config.disableTypingIndicators);
+	BOOL channelDisabled = (channel != nil && channel.config.hideTypingIndicators);
 
 	BOOL changed = [self.typingTracker recordIncomingState:state
 												fromSender:senderNickname
@@ -16573,7 +16573,7 @@ present_error:
 {
 	NSParameterAssert(channel != nil);
 
-	if ([TPCPreferences displayTypingIndicators] == NO || channel.config.disableTypingIndicators) {
+	if ([TPCPreferences displayTypingIndicators] == NO || channel.config.hideTypingIndicators) {
 		return nil;
 	}
 
@@ -16596,7 +16596,7 @@ present_error:
 	IRCTypingState state = [self.typingTracker outgoingStateForInputText:inputText
 																  target:channel.name
 														   globalConsent:[TPCPreferences sendTypingIndicators]
-														 channelDisabled:channel.config.disableTypingIndicators
+														 channelDisabled:channel.config.disableSendingTypingIndicators
 													  messageTagsEnabled:[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags]
 															 isConnected:self.isLoggedIn
 																  atTime:[NSDate timeIntervalSinceReferenceDate]];
@@ -16618,7 +16618,7 @@ present_error:
 
 	IRCTypingState state = [self.typingTracker outgoingStateOnClearOrSendForTarget:channel.name
 																	 globalConsent:[TPCPreferences sendTypingIndicators]
-																   channelDisabled:channel.config.disableTypingIndicators
+																   channelDisabled:channel.config.disableSendingTypingIndicators
 																messageTagsEnabled:[self isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags]
 																	   isConnected:self.isLoggedIn];
 
@@ -16635,13 +16635,54 @@ present_error:
 
 	IRCChannelConfigMutable *config = [channel.config mutableCopy];
 	config.disableTypingIndicators = disabled;
+
+	[self updateConfig:config forChannelApplyingTypingIndicators:channel];
+}
+
+- (void)setTypingIndicatorsHidden:(BOOL)hidden forChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	IRCChannelConfigMutable *config = [channel.config mutableCopy];
+	config.hideTypingIndicators = hidden;
+
+	[self updateConfig:config forChannelApplyingTypingIndicators:channel];
+}
+
+- (void)setSendingTypingIndicatorsDisabled:(BOOL)disabled forChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	IRCChannelConfigMutable *config = [channel.config mutableCopy];
+	config.disableSendingTypingIndicators = disabled;
+
+	[self updateConfig:config forChannelApplyingTypingIndicators:channel];
+}
+
+- (void)updateConfig:(IRCChannelConfig *)config forChannelApplyingTypingIndicators:(IRCChannel *)channel
+{
+	NSParameterAssert(config != nil);
+	NSParameterAssert(channel != nil);
+
+	BOOL wasHidden = channel.config.hideTypingIndicators;
+	BOOL wasSendingDisabled = channel.config.disableSendingTypingIndicators;
+
+	/* Tell others we stopped typing while sending is still allowed. */
+	if (wasSendingDisabled == NO && config.disableSendingTypingIndicators) {
+		[self handleTypingInputClearedOrSentInChannel:channel];
+	}
+
 	[channel updateConfig:config];
 
-	if (disabled && self->_typingTracker) {
+	if (wasHidden == NO && config.hideTypingIndicators && self->_typingTracker) {
 		[self->_typingTracker clearTarget:channel.name];
 	}
 
-	[self _postTypingStateDidChange];
+	if (wasHidden != config.hideTypingIndicators ||
+		wasSendingDisabled != config.disableSendingTypingIndicators)
+	{
+		[self _postTypingStateDidChange];
+	}
 }
 
 #pragma mark -

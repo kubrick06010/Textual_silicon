@@ -1,5 +1,6 @@
 @import XCTest;
 
+#import "IRCChannelConfig.h"
 #import "IRCTypingTracker.h"
 
 @interface IRCTypingTrackerTests : XCTestCase
@@ -209,6 +210,70 @@
 
 	[tracker recordIncomingState:IRCTypingStateActive fromSender:@"dave" forTarget:@"#textual" localNickname:@"me" channelDisabled:NO atTime:10.0];
 	XCTAssertEqualObjects([tracker formattedIndicatorForTarget:@"#textual" atTime:10.0], @"alice, bob, and 2 others are typing…");
+}
+
+#pragma mark - Per-channel settings
+
+- (IRCChannelConfig *)channelConfigWithValues:(NSDictionary<NSString *, id> *)values
+{
+	NSMutableDictionary<NSString *, id> *dic = [@{@"channelName" : @"#textual", @"channelType" : @(IRCChannelTypeChannel)} mutableCopy];
+
+	[dic addEntriesFromDictionary:values];
+
+	return [[IRCChannelConfig alloc] initWithDictionary:dic];
+}
+
+- (void)testChannelTypingSettingsDefaultToShowingAndSending
+{
+	IRCChannelConfig *config = [self channelConfigWithValues:@{}];
+
+	XCTAssertFalse(config.hideTypingIndicators);
+	XCTAssertFalse(config.disableSendingTypingIndicators);
+	XCTAssertFalse(config.disableTypingIndicators);
+}
+
+- (void)testLegacyChannelTypingSwitchMigratesToBothSettings
+{
+	IRCChannelConfig *config = [self channelConfigWithValues:@{@"disableTypingIndicators" : @(YES)}];
+
+	XCTAssertTrue(config.hideTypingIndicators);
+	XCTAssertTrue(config.disableSendingTypingIndicators);
+	XCTAssertTrue(config.disableTypingIndicators);
+}
+
+- (void)testChannelTypingSettingsAreIndependentAndRoundTrip
+{
+	IRCChannelConfigMutable *config = [[self channelConfigWithValues:@{}] mutableCopy];
+
+	config.hideTypingIndicators = YES;
+
+	NSDictionary *saved = config.dictionaryValue;
+
+	XCTAssertEqualObjects(saved[@"hideTypingIndicators"], @(YES));
+	XCTAssertNil(saved[@"disableSendingTypingIndicators"]);
+	XCTAssertNil(saved[@"disableTypingIndicators"]); /* An older version must not turn off sending */
+
+	IRCChannelConfig *reloaded = [[IRCChannelConfig alloc] initWithDictionary:saved];
+
+	XCTAssertTrue(reloaded.hideTypingIndicators);
+	XCTAssertFalse(reloaded.disableSendingTypingIndicators);
+
+	/* New keys win over the legacy one. */
+	IRCChannelConfig *mixed = [self channelConfigWithValues:@{@"disableTypingIndicators" : @(YES), @"disableSendingTypingIndicators" : @(YES)}];
+
+	XCTAssertFalse(mixed.hideTypingIndicators);
+	XCTAssertTrue(mixed.disableSendingTypingIndicators);
+}
+
+- (void)testChannelTypingSettingsBothOnWriteLegacyKey
+{
+	IRCChannelConfigMutable *config = [[self channelConfigWithValues:@{}] mutableCopy];
+
+	config.disableTypingIndicators = YES;
+
+	XCTAssertTrue(config.hideTypingIndicators);
+	XCTAssertTrue(config.disableSendingTypingIndicators);
+	XCTAssertEqualObjects(config.dictionaryValue[@"disableTypingIndicators"], @(YES));
 }
 
 @end
