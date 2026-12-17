@@ -1874,6 +1874,20 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	if (logLine.isEncrypted) {
 		templateAttributes[@"isEncrypted"] = @(YES);
+
+		/* Rendered here, not as a {{> partial}}: a partial is looked up only next to
+		 the template that includes it, so a style that customizes the padlock but
+		 not the whole message template never had its padlock shown. The theme
+		 looks in the style first and then in the default templates. */
+		GRMustacheTemplate *lockTemplate = [theme() templateWithName:@"encryptedMessageLock"];
+
+		if (lockTemplate) {
+			NSString *lockHTML = [TVCLogRenderer renderTemplate:lockTemplate attributes:pathAttributes];
+
+			if (lockHTML) {
+				templateAttributes[@"encryptedMessageLockTemplate"] = lockHTML;
+			}
+		}
 	}
 
 	// ---- //

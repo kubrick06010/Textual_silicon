@@ -46,7 +46,7 @@
 		{{/ isEmpty(localizedTimestamp) }}><span class="classicTimestamp">{{formattedTimestamp}}</span><span class="chatTimestamp">{{compactTimestamp}}</span> </span>
 
 {{#isEncrypted}}
-	{{> encryptedMessageLock}}
+	{{{encryptedMessageLockTemplate}}}
 {{/isEncrypted}}
 
 		<span class="message">

@@ -360,3 +360,19 @@ body[data-selected="false"] #topicBar {
 	color: inherit !important;
 	background-color: transparent !important;
 }
+
+/* Padlock on encrypted messages (FiSH, Off-the-Record). Drawn inline in the
+   text color, so it needs no image. Used by every style that does not have
+   its own encryptedMessageLock template. */
+.defaultEncryptionLock {
+	display: inline-block;
+	margin-right: 0.3em;
+	opacity: 0.6;
+	line-height: 1;
+}
+
+.defaultEncryptionLock svg {
+	width: 0.8em;
+	height: 0.8em;
+	vertical-align: -0.05em;
+}
