@@ -1392,6 +1392,34 @@ NSString *IRCv3ChatHistoryReferenceString(NSString * _Nullable messageIdentifier
 	return @"*";
 }
 
+NSArray<NSString *> * _Nullable IRCv3ChatHistoryEventParameters(NSString *command, NSArray<NSString *> *parameters, NSString *batchTarget)
+{
+	NSString *upperCommand = command.uppercaseString;
+
+	if ([@[@"JOIN", @"PART", @"KICK", @"MODE", @"TOPIC"] containsObject:upperCommand]) {
+		return (parameters.count > 0 ? parameters : nil);
+	}
+
+	if ([@[@"QUIT", @"NICK"] containsObject:upperCommand]) {
+		if (batchTarget.length == 0) {
+			return nil;
+		}
+
+		if ([upperCommand isEqualToString:@"NICK"] && parameters.count == 0) {
+			return nil;
+		}
+
+		return [@[batchTarget] arrayByAddingObjectsFromArray:parameters];
+	}
+
+	return nil;
+}
+
+BOOL IRCv3ChatHistoryIsHistServMessage(NSString * _Nullable senderNickname)
+{
+	return [senderNickname isEqualToStringIgnoringCase:@"HistServ"];
+}
+
 NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessionMessages, NSTimeInterval lastSeenServerTime)
 {
 	if (hasPreviousSessionMessages == NO || lastSeenServerTime <= 0.0) {

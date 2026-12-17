@@ -239,6 +239,16 @@ FOUNDATION_EXPORT NSString *IRCv3ChatHistoryJoinReference(BOOL hasPreviousSessio
  ordinary sessions and, with echo-message, the "play" request comes back as a private message. */
 FOUNDATION_EXPORT BOOL IRCv3UsesPlaybackForMissedMessages(BOOL playbackEnabled, BOOL chatHistoryEnabled, BOOL connectedToZNC);
 
+/* draft/event-playback: membership and channel events replayed inside a chathistory
+ batch are only printed, never applied to the member list. Returns the parameters
+ for such a print-only message (QUIT and NICK carry no channel, so the batch target
+ is put first, which is what the print-only handlers expect), or nil for commands
+ that are not replayed events (PRIVMSG, NOTICE, TAGMSG and others). */
+FOUNDATION_EXPORT NSArray<NSString *> * _Nullable IRCv3ChatHistoryEventParameters(NSString *command, NSArray<NSString *> *parameters, NSString *batchTarget);
+
+/* Ergo, without draft/event-playback, replays events as PRIVMSG from "HistServ". */
+FOUNDATION_EXPORT BOOL IRCv3ChatHistoryIsHistServMessage(NSString * _Nullable senderNickname);
+
 @interface IRCv3ChatHistoryRequest : NSObject
 @property (readonly, copy) NSString *subcommand;
 @property (readonly, copy, nullable) NSString *target;

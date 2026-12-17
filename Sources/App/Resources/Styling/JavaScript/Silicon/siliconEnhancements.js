@@ -1967,6 +1967,70 @@
 				return markUnsentLineResolved(getBuffer(), token, document);
 			},
 
+			/* Load Earlier Messages: the oldest line in the view as [msgid, timestamp].
+			 Oldest by time, not the first in the document: local notices such as
+			 "History from the server" carry the time they were printed and can sit
+			 above older lines. */
+			oldestLineReference: function () {
+				var lines = getBuffer().querySelectorAll("div.line[data-timestamp]");
+				var oldestLine = null;
+				var oldestTime = 0;
+
+				for (var i = 0; i < lines.length; i++) {
+					var time = parseFloat(lines[i].getAttribute("data-timestamp"));
+
+					if (isNaN(time) || time <= 0) {
+						continue;
+					}
+
+					if (oldestLine === null || time < oldestTime) {
+						oldestLine = lines[i];
+						oldestTime = time;
+					}
+				}
+
+				if (oldestLine === null) {
+					return ["", ""];
+				}
+
+				return [oldestLine.getAttribute("data-msgid") || "", oldestLine.getAttribute("data-timestamp") || ""];
+			},
+
+			/* Load Earlier Messages: insert lines above the oldest one, keeping the
+			 reading position. Unlike MessageBuffer.bufferElementPrepend this never
+			 trims the buffer (which could remove what was just inserted). */
+			insertEarlierLines: function (html, lineNumbers) {
+				if (typeof html !== "string" || html.length === 0) {
+					return;
+				}
+
+				var buffer = getBuffer();
+				var scroller = document.scrollingElement || document.documentElement;
+
+				var heightBefore = scroller.scrollHeight;
+				var topBefore = scroller.scrollTop;
+
+				buffer.insertAdjacentHTML("afterbegin", html);
+
+				var added = scroller.scrollHeight - heightBefore;
+
+				if (added > 0) {
+					scroller.scrollTop = topBefore + added;
+				}
+
+				var numbers = Array.isArray(lineNumbers) ? lineNumbers : [];
+
+				try {
+					if (typeof _MessageBuffer !== "undefined") {
+						_MessageBuffer._bufferCurrentSize += numbers.length;
+					}
+
+					_Textual.messageAddedToView(numbers, false);
+				} catch (error) {
+					console.error(error);
+				}
+			},
+
 			setRedactionEnabled: function (enabled) {
 				redactionEnabled = (enabled === true);
 

@@ -98,7 +98,8 @@ typedef NS_OPTIONS(NSUInteger, ClientIRCv3SupportedCapability) {
 	ClientIRCv3SupportedCapabilityMetadata				= 1UL << 38, // YES if draft/metadata-2 CAP supported
 	ClientIRCv3SupportedCapabilityMessageRedaction		= 1UL << 39, // YES if draft/message-redaction CAP supported
 	ClientIRCv3SupportedCapabilityChannelRename			= 1UL << 40, // YES if draft/channel-rename CAP supported
-	ClientIRCv3SupportedCapabilityPreAway				= 1UL << 41  // YES if draft/pre-away CAP supported
+	ClientIRCv3SupportedCapabilityPreAway				= 1UL << 41, // YES if draft/pre-away CAP supported
+	ClientIRCv3SupportedCapabilityEventPlayback			= 1UL << 42  // YES if draft/event-playback CAP supported
 };
 
 TEXTUAL_EXTERN NSNotificationName const IRCClientConfigurationWasUpdatedNotification;

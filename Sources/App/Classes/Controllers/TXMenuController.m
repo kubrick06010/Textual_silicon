@@ -141,6 +141,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 	[self setupFishMenuItems];
 
+	[self setupLoadEarlierMessagesMenuItems];
+
 	[self.channelViewGeneralMenu itemWithTag:MTWKGeneralChannelMenu].submenu = [self.mainMenuChannelMenu copy];
 
 	[self setupOtherServices];
@@ -191,6 +193,21 @@ NS_ASSUME_NONNULL_BEGIN
 
 		[menu insertItem:[NSMenuItem separatorItem] atIndex:insertionIndex];
 		[menu insertItem:[[TXFishMenuController sharedController] encryptionMenuItem] atIndex:(insertionIndex + 1)];
+	}
+}
+
+/* At the top of the channel and private conversation menus (also the sidebar's
+ right-click menus, and copied into the view's right-click menu). ⌘L already
+ belongs to View › Mark Scrollback, so this uses ⌥⌘L. */
+- (void)setupLoadEarlierMessagesMenuItems
+{
+	for (NSMenu *menu in @[self.mainMenuChannelMenu ?: [NSMenu new], self.mainMenuQueryMenu ?: [NSMenu new]]) {
+		if (menu.numberOfItems == 0) {
+			continue;
+		}
+
+		[menu insertItem:[[TXLoadEarlierMessagesMenuTarget sharedTarget] menuItem] atIndex:0];
+		[menu insertItem:[NSMenuItem separatorItem] atIndex:1];
 	}
 }
 
@@ -4299,6 +4316,59 @@ NS_ASSUME_NONNULL_BEGIN
 
 		[client setFishKey:key mode:mode storeInKeychain:(keychainCheck.state == NSControlStateValueOn) forChannel:channel];
 	}];
+}
+
+@end
+
+#pragma mark -
+#pragma mark Load Earlier Messages
+
+@implementation TXLoadEarlierMessagesMenuTarget
+
++ (instancetype)sharedTarget
+{
+	static TXLoadEarlierMessagesMenuTarget *sharedTarget = nil;
+
+	static dispatch_once_t onceToken;
+
+	dispatch_once(&onceToken, ^{
+		sharedTarget = [TXLoadEarlierMessagesMenuTarget new];
+	});
+
+	return sharedTarget;
+}
+
+- (NSMenuItem *)menuItem
+{
+	NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:TXLocalizationNotNeeded(@"Load Earlier Messages")
+												  action:@selector(loadEarlierMessages:)
+										   keyEquivalent:@"l"];
+
+	item.keyEquivalentModifierMask = (NSEventModifierFlagCommand | NSEventModifierFlagOption);
+	item.target = self;
+	item.toolTip = TXLocalizationNotNeeded(@"Ask the server for the messages before the oldest one shown (IRCv3 chathistory).");
+
+	return item;
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem
+{
+	IRCChannel *channel = mainWindow().selectedChannel;
+
+	if (channel == nil || mainWindow().attachedSheet != nil) {
+		return NO;
+	}
+
+	return [channel.associatedClient canLoadEarlierMessagesInChannel:channel];
+}
+
+- (void)loadEarlierMessages:(nullable id)sender
+{
+	IRCChannel *channel = mainWindow().selectedChannel;
+
+	if (channel) {
+		[channel.associatedClient loadEarlierMessagesInChannel:channel];
+	}
 }
 
 @end

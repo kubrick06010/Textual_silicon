@@ -1313,6 +1313,28 @@
 	XCTAssertFalse(IRCv3UsesPlaybackForMissedMessages(YES, YES, NO));
 }
 
+- (void)testChatHistoryEventParameters
+{
+	XCTAssertEqualObjects(IRCv3ChatHistoryEventParameters(@"JOIN", @[@"#ergo", @"*", @"Real Name"], @"#ergo"), (@[@"#ergo", @"*", @"Real Name"]));
+	XCTAssertEqualObjects(IRCv3ChatHistoryEventParameters(@"part", @[@"#ergo", @"bye"], @"#ergo"), (@[@"#ergo", @"bye"]));
+
+	/* QUIT and NICK carry no channel: the batch target goes first. */
+	XCTAssertEqualObjects(IRCv3ChatHistoryEventParameters(@"QUIT", @[@"Ping timeout"], @"#ergo"), (@[@"#ergo", @"Ping timeout"]));
+	XCTAssertEqualObjects(IRCv3ChatHistoryEventParameters(@"QUIT", @[], @"#ergo"), (@[@"#ergo"]));
+	XCTAssertEqualObjects(IRCv3ChatHistoryEventParameters(@"NICK", @[@"newnick"], @"#ergo"), (@[@"#ergo", @"newnick"]));
+	XCTAssertNil(IRCv3ChatHistoryEventParameters(@"NICK", @[], @"#ergo"));
+	XCTAssertNil(IRCv3ChatHistoryEventParameters(@"QUIT", @[@"bye"], @""));
+
+	/* Messages are not events. */
+	XCTAssertNil(IRCv3ChatHistoryEventParameters(@"PRIVMSG", @[@"#ergo", @"hello"], @"#ergo"));
+	XCTAssertNil(IRCv3ChatHistoryEventParameters(@"TAGMSG", @[@"#ergo"], @"#ergo"));
+
+	XCTAssertTrue(IRCv3ChatHistoryIsHistServMessage(@"HistServ"));
+	XCTAssertTrue(IRCv3ChatHistoryIsHistServMessage(@"histserv"));
+	XCTAssertFalse(IRCv3ChatHistoryIsHistServMessage(@"mhtrtc"));
+	XCTAssertFalse(IRCv3ChatHistoryIsHistServMessage(nil));
+}
+
 - (void)testChatHistoryJoinReference
 {
 	XCTAssertEqualObjects(IRCv3ChatHistoryJoinReference(NO, 0), @"*");

@@ -92,6 +92,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (IBAction)openStandaloneStoreWebpage:(id)sender;
 @end
 
+/* Channel › Load Earlier Messages (⌥⌘L), also in the channel and private
+ conversation right-click menus. */
+@interface TXLoadEarlierMessagesMenuTarget : NSObject <NSMenuItemValidation>
++ (instancetype)sharedTarget;
+- (NSMenuItem *)menuItem; // A new item each time
+- (void)loadEarlierMessages:(nullable id)sender;
+@end
+
 /* Window › Mentions…: highlights and private messages from every server. */
 @interface TXMentionsWindowController : NSObject
 + (instancetype)sharedController;
