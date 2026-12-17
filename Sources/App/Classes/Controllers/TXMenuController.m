@@ -3848,7 +3848,7 @@ NS_ASSUME_NONNULL_BEGIN
 #pragma mark Mentions Window
 
 @interface TXMentionsWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSWindowDelegate>
-@property (nonatomic, strong, nullable) NSPanel *panel;
+@property (nonatomic, strong, nullable) NSWindow *panel;
 @property (nonatomic, strong, nullable) NSTableView *tableView;
 @property (nonatomic, strong, nullable) NSSearchField *filterField;
 @property (nonatomic, strong, nullable) NSButton *unreadOnlyCheck;
@@ -3892,10 +3892,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)buildPanel
 {
-	NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 560.0, 480.0)
-												styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskUtilityWindow)
-												  backing:NSBackingStoreBuffered
-													defer:YES];
+	/* A regular window, not a utility panel: a utility panel has small title
+	 bar buttons that look out of proportion at this size, and cannot be
+	 minimized. */
+	NSWindow *panel = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 560.0, 480.0)
+												  styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
+													backing:NSBackingStoreBuffered
+													  defer:YES];
 
 	panel.title = TXLocalizationNotNeeded(@"Mentions");
 	panel.releasedWhenClosed = NO;
