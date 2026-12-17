@@ -41,7 +41,7 @@
 #import "IRCClient.h"
 #import "IRCChannel.h"
 #import "IRCISupportInfo.h"
-#import "IRCTypingTracker.h"
+#import "../Headers/IRCTypingTracker.h"
 #import "TPCPreferencesLocal.h"
 #import "TLOLocalization.h"
 #import "TVCLogControllerInlineMediaServicePrivate.h"
