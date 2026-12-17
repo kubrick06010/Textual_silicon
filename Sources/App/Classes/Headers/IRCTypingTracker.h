@@ -63,6 +63,13 @@ FOUNDATION_EXPORT NSTimeInterval const IRCTypingPausedThrottleInterval; // 30.0s
  messages an NSAttributedString with an NSString-only selector. */
 + (NSString *)plainInputStringForSlashCommand:(nullable id)input;
 
+/* A channel either uses the global Preferences setting ("Use default") or
+ turns it off for itself ("Never", the channel override); it can never turn
+ on what Preferences turns off. Returns the text shown under the channel's
+ pop-up button and in the /typing summary: "Inherited: On",
+ "Inherited: Off" or "Off in this channel". */
++ (NSString *)channelSettingSummaryWithGlobalEnabled:(BOOL)globalEnabled channelOverride:(BOOL)channelOverride;
+
 /* Incoming state (ephemeral, per target) */
 - (BOOL)recordIncomingState:(IRCTypingState)state
 				 fromSender:(NSString *)senderNickname

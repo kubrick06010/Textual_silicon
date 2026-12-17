@@ -125,7 +125,11 @@ In busy channels, **Preferences › Advanced › Join and Leave Messages** can s
 
 ## Typing indicators
 
-On servers that support `message-tags`, Textual can show who is typing in the current conversation and let others see when you are typing. Both are set for all servers in **Preferences › Behavior** (**Show when others are typing** and **Notify others when you are typing**). Each channel can turn either one off on its own in **Channel Properties › General**: **Don’t show when others are typing** and **Don’t notify others when I’m typing**. A channel can only turn them off; it cannot turn on what is off in Preferences. From the input field, `/typing channel display off` and `/typing channel send off` do the same for the current channel (`on` turns them back), and `/typing channel off` turns both off.
+On servers that support `message-tags`, Textual can show who is typing in the current conversation and let others see when you are typing. Both are set for all servers in **Preferences › Behavior** (**Show when others are typing** and **Notify others when you are typing**), and every channel inherits them.
+
+In **Channel Properties › General**, each one has a menu with two choices: **Use default** follows Preferences, and **Never** turns it off in that channel only. The text under each menu shows the result: *Inherited: On*, *Inherited: Off* or *Off in this channel*. A channel can only turn them off; it cannot turn on what is off in Preferences. Channels that had the earlier **Don’t show…** or **Don’t notify…** boxes checked show **Never**.
+
+From the input field, `/typing channel display never` and `/typing channel send never` do the same for the current channel, `default` returns them to the Preferences setting, and `/typing channel never` or `/typing channel default` changes both. `off` and `on` still work as aliases of `never` and `default`. `/typing` alone prints the current settings.
 
 ## Mentions
 

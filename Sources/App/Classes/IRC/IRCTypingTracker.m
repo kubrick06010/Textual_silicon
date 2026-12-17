@@ -139,6 +139,15 @@ NSTimeInterval const IRCTypingPausedThrottleInterval = 30.0;
 	return @"";
 }
 
++ (NSString *)channelSettingSummaryWithGlobalEnabled:(BOOL)globalEnabled channelOverride:(BOOL)channelOverride
+{
+	if (channelOverride) {
+		return @"Off in this channel";
+	}
+
+	return (globalEnabled ? @"Inherited: On" : @"Inherited: Off");
+}
+
 + (BOOL)inputTextEligibleForTypingIndicator:(nullable NSString *)inputText
 {
 	if (inputText.length == 0) {

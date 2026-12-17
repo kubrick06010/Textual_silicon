@@ -41,6 +41,7 @@
 #import "IRCClient.h"
 #import "IRCChannel.h"
 #import "IRCISupportInfo.h"
+#import "../Headers/IRCTypingTracker.h"
 #import "TPCPreferencesLocal.h"
 #import "TLOLocalization.h"
 #import "TVCLogControllerInlineMediaServicePrivate.h"
@@ -74,8 +75,10 @@ typedef NS_ENUM(NSUInteger, TDCChannelPropertiesSheetSelection)
 @property (nonatomic, weak) IBOutlet NSButton *showTreeBadgeCountCheck;
 @property (nonatomic, weak) IBOutlet NSButton *ignoreHighlightsCheck;
 @property (nonatomic, weak) IBOutlet NSButton *ignoreGeneralEventMessagesCheck;
-@property (nonatomic, weak) IBOutlet NSButton *hideTypingIndicatorsCheck;
-@property (nonatomic, weak) IBOutlet NSButton *disableSendingTypingIndicatorsCheck;
+@property (nonatomic, weak) IBOutlet NSPopUpButton *hideTypingIndicatorsPopUp; // tag 0: Use default, tag 1: Never
+@property (nonatomic, weak) IBOutlet NSPopUpButton *disableSendingTypingIndicatorsPopUp; // tag 0: Use default, tag 1: Never
+@property (nonatomic, weak) IBOutlet NSTextField *hideTypingIndicatorsSummaryTextField;
+@property (nonatomic, weak) IBOutlet NSTextField *disableSendingTypingIndicatorsSummaryTextField;
 @property (nonatomic, weak) IBOutlet NSSegmentedControl *contentViewTabView;
 @property (nonatomic, weak) IBOutlet TVCValidatedTextField *channelNameTextField;
 @property (nonatomic, weak) IBOutlet NSTextField *labelTextField;
@@ -92,6 +95,7 @@ typedef NS_ENUM(NSUInteger, TDCChannelPropertiesSheetSelection)
 - (IBAction)onMenuBarItemChanged:(id)sender;
 
 - (IBAction)onInlineMediaCheckChanged:(id)sender;
+- (IBAction)onTypingIndicatorsPopUpChanged:(id)sender;
 - (IBAction)onPushNotificationsCheckChanged:(id)sender;
 @end
 
@@ -276,13 +280,33 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 
 	self.ignoreGeneralEventMessagesCheck.state = self.config.ignoreGeneralEventMessages;
 	self.ignoreHighlightsCheck.state = self.config.ignoreHighlights;
-	self.hideTypingIndicatorsCheck.state = self.config.hideTypingIndicators;
-	self.disableSendingTypingIndicatorsCheck.state = self.config.disableSendingTypingIndicators;
+	[self.hideTypingIndicatorsPopUp selectItemWithTag:(self.config.hideTypingIndicators ? 1 : 0)];
+	[self.disableSendingTypingIndicatorsPopUp selectItemWithTag:(self.config.disableSendingTypingIndicators ? 1 : 0)];
+
+	[self updateTypingIndicatorsSummaries];
 
 	self.disableInlineMediaCheck.state = self.config.inlineMediaDisabled;
 	self.enableInlineMediaCheck.state = self.config.inlineMediaEnabled;
 
 	[self updateNavigationEnabledState];
+}
+
+- (void)updateTypingIndicatorsSummaries
+{
+	/* Show what the channel ends up doing under its pop-up button, so the
+	 setting (Use default / Never) is not mistaken for the result. */
+	self.hideTypingIndicatorsSummaryTextField.stringValue =
+	[IRCTypingTracker channelSettingSummaryWithGlobalEnabled:[TPCPreferences displayTypingIndicators]
+											 channelOverride:(self.hideTypingIndicatorsPopUp.selectedTag == 1)];
+
+	self.disableSendingTypingIndicatorsSummaryTextField.stringValue =
+	[IRCTypingTracker channelSettingSummaryWithGlobalEnabled:[TPCPreferences sendTypingIndicators]
+											 channelOverride:(self.disableSendingTypingIndicatorsPopUp.selectedTag == 1)];
+}
+
+- (void)onTypingIndicatorsPopUpChanged:(id)sender
+{
+	[self updateTypingIndicatorsSummaries];
 }
 
 - (void)onMenuBarItemChanged:(id)sender
@@ -459,8 +483,8 @@ DESIGNATED_INITIALIZER_EXCEPTION_BODY_END
 
 	self.config.ignoreGeneralEventMessages = self.ignoreGeneralEventMessagesCheck.state;
 	self.config.ignoreHighlights = self.ignoreHighlightsCheck.state;
-	self.config.hideTypingIndicators = self.hideTypingIndicatorsCheck.state;
-	self.config.disableSendingTypingIndicators = self.disableSendingTypingIndicatorsCheck.state;
+	self.config.hideTypingIndicators = (self.hideTypingIndicatorsPopUp.selectedTag == 1);
+	self.config.disableSendingTypingIndicators = (self.disableSendingTypingIndicatorsPopUp.selectedTag == 1);
 
 	self.config.inlineMediaDisabled = self.disableInlineMediaCheck.state;
 	self.config.inlineMediaEnabled = self.enableInlineMediaCheck.state;
