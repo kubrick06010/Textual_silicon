@@ -20,8 +20,10 @@
                 <outlet property="defaultModesTextField" destination="251" id="kwe-lU-JDc"/>
                 <outlet property="defaultTopicTextField" destination="250" id="Hda-fW-5nU"/>
                 <outlet property="disableInlineMediaCheck" destination="279" id="7I7-HB-2wf"/>
-                <outlet property="disableSendingTypingIndicatorsCheck" destination="tYp-Ch-007" id="tYp-Ch-012"/>
-                <outlet property="hideTypingIndicatorsCheck" destination="tYp-Ch-001" id="tYp-Ch-006"/>
+                <outlet property="disableSendingTypingIndicatorsPopUp" destination="tYp-Ch-030" id="tYp-Ch-012"/>
+                <outlet property="disableSendingTypingIndicatorsSummaryTextField" destination="tYp-Ch-036" id="tYp-Ch-039"/>
+                <outlet property="hideTypingIndicatorsPopUp" destination="tYp-Ch-022" id="tYp-Ch-006"/>
+                <outlet property="hideTypingIndicatorsSummaryTextField" destination="tYp-Ch-028" id="tYp-Ch-038"/>
                 <outlet property="enableInlineMediaCheck" destination="HBZ-KH-HBg" id="7cz-Ws-kfR"/>
                 <outlet property="ignoreGeneralEventMessagesCheck" destination="281" id="Nmo-db-2KD"/>
                 <outlet property="ignoreHighlightsCheck" destination="111" id="334"/>
@@ -121,17 +123,17 @@ DQ
             <point key="canvasLocation" x="-303.5" y="312"/>
         </window>
         <view translatesAutoresizingMaskIntoConstraints="NO" id="109" userLabel="General">
-            <rect key="frame" x="0.0" y="0.0" width="325" height="450"/>
+            <rect key="frame" x="0.0" y="0.0" width="325" height="545"/>
             <subviews>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="122">
-                    <rect key="frame" x="18" y="187" width="123" height="18"/>
+                    <rect key="frame" x="18" y="282" width="123" height="18"/>
                     <buttonCell key="cell" type="check" title="Join on connect" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="131">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
                     </buttonCell>
                 </button>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="112">
-                    <rect key="frame" x="18" y="157" width="209" height="18"/>
+                    <rect key="frame" x="18" y="252" width="209" height="18"/>
                     <buttonCell key="cell" type="check" title="Show notifications for channel" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="141">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
@@ -141,7 +143,7 @@ DQ
                     </connections>
                 </button>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="279">
-                    <rect key="frame" x="18" y="99" width="147" height="18"/>
+                    <rect key="frame" x="18" y="194" width="147" height="18"/>
                     <buttonCell key="cell" type="check" title="Disable inline media" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="280">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
@@ -155,7 +157,7 @@ DQ
                     </connections>
                 </button>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="HBZ-KH-HBg">
-                    <rect key="frame" x="18" y="99" width="135" height="18"/>
+                    <rect key="frame" x="18" y="194" width="135" height="18"/>
                     <buttonCell key="cell" type="check" title="Show inline media" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="K3N-Px-fl5">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
@@ -166,7 +168,7 @@ DQ
                     </connections>
                 </button>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="281">
-                    <rect key="frame" x="18" y="70" width="222" height="18"/>
+                    <rect key="frame" x="18" y="165" width="222" height="18"/>
                     <buttonCell key="cell" type="check" title="Disable general event messages" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="282">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
@@ -176,38 +178,90 @@ DQ
                     </connections>
                 </button>
                 <box verticalHuggingPriority="750" boxType="separator" translatesAutoresizingMaskIntoConstraints="NO" id="312">
-                    <rect key="frame" x="20" y="220" width="285" height="5"/>
+                    <rect key="frame" x="20" y="315" width="285" height="5"/>
                 </box>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="356">
-                    <rect key="frame" x="18" y="128" width="230" height="18"/>
+                    <rect key="frame" x="18" y="223" width="230" height="18"/>
                     <buttonCell key="cell" type="check" title="Show unread count in channel list" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="357">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
                     </buttonCell>
                 </button>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="111">
-                    <rect key="frame" x="18" y="70" width="134" height="18"/>
+                    <rect key="frame" x="18" y="165" width="134" height="18"/>
                     <buttonCell key="cell" type="check" title="Disable highlights" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="142">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
                     </buttonCell>
                 </button>
-                <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-001">
-                    <rect key="frame" x="18" y="41" width="240" height="18"/>
-                    <buttonCell key="cell" type="check" title="Don’t show when others are typing" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="tYp-Ch-002">
-                        <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-020">
+                    <rect key="frame" x="18" y="136" width="200" height="16"/>
+                    <textFieldCell key="cell" lineBreakMode="clipping" title="Show when others are typing:" id="tYp-Ch-021">
                         <font key="font" metaFont="system"/>
-                    </buttonCell>
-                </button>
-                <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-007">
-                    <rect key="frame" x="18" y="17" width="250" height="18"/>
-                    <buttonCell key="cell" type="check" title="Don’t notify others when I’m typing" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="tYp-Ch-008">
-                        <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                        <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                </textField>
+                <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-022">
+                    <rect key="frame" x="17" y="105" width="124" height="25"/>
+                    <popUpButtonCell key="cell" type="push" title="Use default" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" selectedItem="tYp-Ch-025" id="tYp-Ch-023">
+                        <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="menu"/>
+                        <menu key="menu" id="tYp-Ch-024">
+                            <items>
+                                <menuItem title="Use default" state="on" id="tYp-Ch-025"/>
+                                <menuItem title="Never" tag="1" id="tYp-Ch-026"/>
+                            </items>
+                        </menu>
+                    </popUpButtonCell>
+                    <accessibility description="Show when others are typing"/>
+                    <connections>
+                        <action selector="onTypingIndicatorsPopUpChanged:" target="-2" id="tYp-Ch-027"/>
+                    </connections>
+                </popUpButton>
+                <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-028">
+                    <rect key="frame" x="18" y="91" width="200" height="14"/>
+                    <textFieldCell key="cell" lineBreakMode="clipping" title="Inherited: On" id="tYp-Ch-029">
+                        <font key="font" metaFont="smallSystem"/>
+                        <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                </textField>
+                <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-013">
+                    <rect key="frame" x="18" y="63" width="200" height="16"/>
+                    <textFieldCell key="cell" lineBreakMode="clipping" title="Notify others when I’m typing:" id="tYp-Ch-014">
                         <font key="font" metaFont="system"/>
-                    </buttonCell>
-                </button>
+                        <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                </textField>
+                <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-030">
+                    <rect key="frame" x="17" y="32" width="124" height="25"/>
+                    <popUpButtonCell key="cell" type="push" title="Use default" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" selectedItem="tYp-Ch-033" id="tYp-Ch-031">
+                        <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="menu"/>
+                        <menu key="menu" id="tYp-Ch-032">
+                            <items>
+                                <menuItem title="Use default" state="on" id="tYp-Ch-033"/>
+                                <menuItem title="Never" tag="1" id="tYp-Ch-034"/>
+                            </items>
+                        </menu>
+                    </popUpButtonCell>
+                    <accessibility description="Notify others when I’m typing"/>
+                    <connections>
+                        <action selector="onTypingIndicatorsPopUpChanged:" target="-2" id="tYp-Ch-035"/>
+                    </connections>
+                </popUpButton>
+                <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Ch-036">
+                    <rect key="frame" x="18" y="18" width="200" height="14"/>
+                    <textFieldCell key="cell" lineBreakMode="clipping" title="Inherited: On" id="tYp-Ch-037">
+                        <font key="font" metaFont="smallSystem"/>
+                        <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                </textField>
                 <gridView xPlacement="fill" yPlacement="fill" rowAlignment="firstBaseline" rowSpacing="8" columnSpacing="8" translatesAutoresizingMaskIntoConstraints="NO" id="H9C-8w-CEX">
-                    <rect key="frame" x="20" y="351" width="285" height="52"/>
+                    <rect key="frame" x="20" y="446" width="285" height="52"/>
                     <rows>
                         <gridRow id="1FA-OV-nfx"/>
                         <gridRow id="oat-Nr-CCb"/>
@@ -271,10 +325,10 @@ DQ
                     </gridCells>
                 </gridView>
                 <box verticalHuggingPriority="750" boxType="separator" translatesAutoresizingMaskIntoConstraints="NO" id="mTi-kP-NmV">
-                    <rect key="frame" x="20" y="330" width="285" height="5"/>
+                    <rect key="frame" x="20" y="425" width="285" height="5"/>
                 </box>
                 <textField horizontalHuggingPriority="750" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="03P-aP-ZU8">
-                    <rect key="frame" x="43" y="298" width="41" height="16"/>
+                    <rect key="frame" x="43" y="393" width="41" height="16"/>
                     <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" sendsActionOnEndEditing="YES" alignment="right" title="Label:" id="mot-Qn-Rih">
                         <font key="font" metaFont="system"/>
                         <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
@@ -282,7 +336,7 @@ DQ
                     </textFieldCell>
                 </textField>
                 <textField verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" translatesAutoresizingMaskIntoConstraints="NO" id="I2R-pI-UwU" customClass="TVCValidatedTextField">
-                    <rect key="frame" x="90" y="294" width="215" height="22"/>
+                    <rect key="frame" x="90" y="389" width="215" height="22"/>
                     <constraints>
                         <constraint firstAttribute="height" constant="22" id="8xO-XU-5mB"/>
                     </constraints>
@@ -294,7 +348,7 @@ DQ
                     <accessibility description="Channel Name"/>
                 </textField>
                 <textField verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" setsMaxLayoutWidthAtFirstLayout="YES" translatesAutoresizingMaskIntoConstraints="NO" id="PXi-i0-aN1">
-                    <rect key="frame" x="88" y="241" width="219" height="45"/>
+                    <rect key="frame" x="88" y="336" width="219" height="45"/>
                     <textFieldCell key="cell" selectable="YES" sendsActionOnEndEditing="YES" title="When you give a channel a label, that label will appear in the Server List in lieu of the channel name." id="F9e-qw-7tY">
                         <font key="font" metaFont="cellTitle"/>
                         <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
@@ -317,13 +371,25 @@ DQ
                 <constraint firstItem="mTi-kP-NmV" firstAttribute="centerX" secondItem="109" secondAttribute="centerX" id="I5o-hF-pWD"/>
                 <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="281" secondAttribute="trailing" constant="20" id="KFT-6R-hb3"/>
                 <constraint firstItem="H9C-8w-CEX" firstAttribute="leading" secondItem="109" secondAttribute="leading" constant="20" id="KK8-pv-GNL"/>
-                <constraint firstAttribute="bottom" secondItem="tYp-Ch-007" secondAttribute="bottom" constant="18" id="NzL-uL-fla"/>
-                <constraint firstItem="tYp-Ch-007" firstAttribute="top" secondItem="tYp-Ch-001" secondAttribute="bottom" constant="8" id="tYp-Ch-009"/>
-                <constraint firstItem="tYp-Ch-007" firstAttribute="leading" secondItem="tYp-Ch-001" secondAttribute="leading" id="tYp-Ch-010"/>
-                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-007" secondAttribute="trailing" constant="20" id="tYp-Ch-011"/>
-                <constraint firstItem="tYp-Ch-001" firstAttribute="top" secondItem="111" secondAttribute="bottom" constant="13" id="tYp-Ch-003"/>
-                <constraint firstItem="tYp-Ch-001" firstAttribute="leading" secondItem="111" secondAttribute="leading" id="tYp-Ch-004"/>
-                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-001" secondAttribute="trailing" constant="20" id="tYp-Ch-005"/>
+                <constraint firstItem="tYp-Ch-020" firstAttribute="top" secondItem="111" secondAttribute="bottom" constant="13" id="tYp-Ch-003"/>
+                <constraint firstItem="tYp-Ch-020" firstAttribute="leading" secondItem="111" secondAttribute="leading" id="tYp-Ch-004"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-020" secondAttribute="trailing" constant="20" id="tYp-Ch-005"/>
+                <constraint firstItem="tYp-Ch-022" firstAttribute="top" secondItem="tYp-Ch-020" secondAttribute="bottom" constant="6" id="tYp-Ch-040"/>
+                <constraint firstItem="tYp-Ch-022" firstAttribute="leading" secondItem="tYp-Ch-020" secondAttribute="leading" id="tYp-Ch-041"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-022" secondAttribute="trailing" constant="20" id="tYp-Ch-042"/>
+                <constraint firstItem="tYp-Ch-028" firstAttribute="top" secondItem="tYp-Ch-022" secondAttribute="bottom" constant="6" id="tYp-Ch-043"/>
+                <constraint firstItem="tYp-Ch-028" firstAttribute="leading" secondItem="tYp-Ch-020" secondAttribute="leading" id="tYp-Ch-044"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-028" secondAttribute="trailing" constant="20" id="tYp-Ch-045"/>
+                <constraint firstItem="tYp-Ch-013" firstAttribute="top" secondItem="tYp-Ch-028" secondAttribute="bottom" constant="12" id="tYp-Ch-009"/>
+                <constraint firstItem="tYp-Ch-013" firstAttribute="leading" secondItem="tYp-Ch-020" secondAttribute="leading" id="tYp-Ch-010"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-013" secondAttribute="trailing" constant="20" id="tYp-Ch-011"/>
+                <constraint firstItem="tYp-Ch-030" firstAttribute="top" secondItem="tYp-Ch-013" secondAttribute="bottom" constant="6" id="tYp-Ch-046"/>
+                <constraint firstItem="tYp-Ch-030" firstAttribute="leading" secondItem="tYp-Ch-020" secondAttribute="leading" id="tYp-Ch-047"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-030" secondAttribute="trailing" constant="20" id="tYp-Ch-048"/>
+                <constraint firstItem="tYp-Ch-036" firstAttribute="top" secondItem="tYp-Ch-030" secondAttribute="bottom" constant="6" id="tYp-Ch-049"/>
+                <constraint firstItem="tYp-Ch-036" firstAttribute="leading" secondItem="tYp-Ch-020" secondAttribute="leading" id="tYp-Ch-050"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Ch-036" secondAttribute="trailing" constant="20" id="tYp-Ch-051"/>
+                <constraint firstAttribute="bottom" secondItem="tYp-Ch-036" secondAttribute="bottom" constant="18" id="NzL-uL-fla"/>
                 <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="356" secondAttribute="trailing" constant="20" id="O5T-ex-QX7"/>
                 <constraint firstItem="312" firstAttribute="leading" secondItem="mTi-kP-NmV" secondAttribute="leading" id="PBF-nw-WHa"/>
                 <constraint firstItem="H9C-8w-CEX" firstAttribute="top" secondItem="109" secondAttribute="top" constant="18" id="QOs-5X-jJd"/>

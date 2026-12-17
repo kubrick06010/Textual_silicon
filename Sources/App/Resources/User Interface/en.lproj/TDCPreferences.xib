@@ -965,12 +965,23 @@
                         <binding destination="G2Q-fc-ddg" name="value" keyPath="values.SendTypingIndicators" id="tYp-Pr-007"/>
                     </connections>
                 </button>
+                <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="tYp-Pr-020">
+                    <rect key="frame" x="60" y="9" width="420" height="14"/>
+                    <textFieldCell key="cell" lineBreakMode="clipping" title="Channels use these settings unless changed in Channel Properties." id="tYp-Pr-021">
+                        <font key="font" metaFont="smallSystem"/>
+                        <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                </textField>
             </subviews>
             <constraints>
                 <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="xKd-AN-3BU" secondAttribute="trailing" constant="20" id="0fF-fv-xsc"/>
                 <constraint firstItem="2fI-fE-Q2a" firstAttribute="leading" secondItem="OwD-V4-eKh" secondAttribute="leading" id="1D5-i0-ou3"/>
                 <constraint firstItem="Fmc-YR-xfp" firstAttribute="leading" secondItem="Yrc-pc-3Zr" secondAttribute="leading" constant="40" id="3IW-UR-ErE"/>
-                <constraint firstAttribute="bottom" secondItem="tYp-Pr-005" secondAttribute="bottom" constant="30" id="5OK-SG-6Vw"/>
+                <constraint firstAttribute="bottom" secondItem="tYp-Pr-020" secondAttribute="bottom" constant="20" id="5OK-SG-6Vw"/>
+                <constraint firstItem="tYp-Pr-020" firstAttribute="top" secondItem="tYp-Pr-005" secondAttribute="bottom" constant="8" id="tYp-Pr-022"/>
+                <constraint firstItem="tYp-Pr-020" firstAttribute="leading" secondItem="tYp-Pr-005" secondAttribute="leading" constant="20" id="tYp-Pr-023"/>
+                <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="tYp-Pr-020" secondAttribute="trailing" constant="20" id="tYp-Pr-024"/>
                 <constraint firstItem="tYp-Pr-001" firstAttribute="top" secondItem="2fI-fE-Q2a" secondAttribute="bottom" constant="18" id="tYp-Pr-008"/>
                 <constraint firstItem="tYp-Pr-001" firstAttribute="leading" secondItem="Fmc-YR-xfp" secondAttribute="leading" id="tYp-Pr-009"/>
                 <constraint firstItem="tYp-Pr-001" firstAttribute="trailing" secondItem="Fmc-YR-xfp" secondAttribute="trailing" id="tYp-Pr-010"/>

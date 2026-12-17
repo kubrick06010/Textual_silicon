@@ -2092,23 +2092,32 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 		}
 	}
 
+	/* A channel either uses the Preferences setting ("default") or turns it
+	 off for itself ("never"). "on" and "off" are kept as aliases so that
+	 earlier habits still work; "on" never overrides Preferences. */
 	if (tokens.count == 4 && [tokens[1] isEqualToString:@"channel"] && channel != nil) {
 		NSString *direction = tokens[2];
 		NSString *value = tokens[3];
-		BOOL enable = ([value isEqualToString:@"on"] || [value isEqualToString:@"1"] || [value isEqualToString:@"yes"]);
-		BOOL disable = ([value isEqualToString:@"off"] || [value isEqualToString:@"0"] || [value isEqualToString:@"no"]);
+		BOOL useDefault = ([value isEqualToString:@"default"] || [value isEqualToString:@"on"] || [value isEqualToString:@"1"] || [value isEqualToString:@"yes"]);
+		BOOL never = ([value isEqualToString:@"never"] || [value isEqualToString:@"off"] || [value isEqualToString:@"0"] || [value isEqualToString:@"no"]);
 
-		if (enable || disable) {
+		if (useDefault || never) {
 			if ([direction isEqualToString:@"send"]) {
-				[client setSendingTypingIndicatorsDisabled:disable forChannel:channel];
-				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: sending %@.", channel.name, (enable ? @"enabled" : @"disabled")]
+				[client setSendingTypingIndicatorsDisabled:never forChannel:channel];
+				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: notify set to %@ (%@).",
+											   channel.name,
+											   (never ? @"Never" : @"Use default"),
+											   [IRCTypingTracker channelSettingSummaryWithGlobalEnabled:[TPCPreferences sendTypingIndicators] channelOverride:never]]
 									inChannel:channel];
 
 				return YES;
 			} else if ([direction isEqualToString:@"display"]) {
-				[client setTypingIndicatorsHidden:disable forChannel:channel];
+				[client setTypingIndicatorsHidden:never forChannel:channel];
 				[self updateTypingIndicator];
-				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: display %@.", channel.name, (enable ? @"enabled" : @"disabled")]
+				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: show set to %@ (%@).",
+											   channel.name,
+											   (never ? @"Never" : @"Use default"),
+											   [IRCTypingTracker channelSettingSummaryWithGlobalEnabled:[TPCPreferences displayTypingIndicators] channelOverride:never]]
 									inChannel:channel];
 
 				return YES;
@@ -2134,14 +2143,19 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 				[client printDebugInformation:(enable ? @"IRCv3 typing indicators: display enabled." : @"IRCv3 typing indicators: display disabled.")];
 
 				return YES;
-			} else if ([scope isEqualToString:@"channel"] && channel != nil) {
-				[client setTypingIndicatorsDisabled:disable forChannel:channel];
-				[self updateTypingIndicator];
-				[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: %@.", channel.name, (enable ? @"enabled" : @"disabled")]
-									inChannel:channel];
-
-				return YES;
 			}
+		}
+
+		BOOL useDefault = (enable || [value isEqualToString:@"default"]);
+		BOOL never = (disable || [value isEqualToString:@"never"]);
+
+		if ([scope isEqualToString:@"channel"] && channel != nil && (useDefault || never)) {
+			[client setTypingIndicatorsDisabled:never forChannel:channel];
+			[self updateTypingIndicator];
+			[client printDebugInformation:[NSString stringWithFormat:@"IRCv3 typing indicators for %@: show and notify set to %@.", channel.name, (never ? @"Never" : @"Use default")]
+								inChannel:channel];
+
+			return YES;
 		}
 	}
 
@@ -2149,14 +2163,14 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 	BOOL displayEnabled = [TPCPreferences displayTypingIndicators];
 	BOOL capEnabled = [client isCapabilityEnabled:ClientIRCv3SupportedCapabilityMessageTags];
 	NSString *channelState = (channel != nil)
-		? [NSString stringWithFormat:@"%@, channel %@: send %@, display %@",
+		? [NSString stringWithFormat:@"%@, channel %@: send (%@), display (%@)",
 		   (capEnabled ? @"message-tags negotiated" : @"message-tags unavailable"),
 		   channel.name,
-		   (channel.config.disableSendingTypingIndicators ? @"off" : @"on"),
-		   (channel.config.hideTypingIndicators ? @"off" : @"on")]
+		   [IRCTypingTracker channelSettingSummaryWithGlobalEnabled:sendEnabled channelOverride:channel.config.disableSendingTypingIndicators],
+		   [IRCTypingTracker channelSettingSummaryWithGlobalEnabled:displayEnabled channelOverride:channel.config.hideTypingIndicators]]
 		: (capEnabled ? @"message-tags negotiated" : @"message-tags unavailable");
 
-	NSString *summary = [NSString stringWithFormat:@"IRCv3 typing — send: %@, display: %@ (%@). Usage: /typing [send|display|channel [send|display]] [on|off]",
+	NSString *summary = [NSString stringWithFormat:@"IRCv3 typing — send: %@, display: %@ (%@). Usage: /typing [send|display] [on|off] · /typing channel [send|display] [default|never]",
 						 (sendEnabled ? @"on" : @"off"),
 						 (displayEnabled ? @"on" : @"off"),
 						 channelState];

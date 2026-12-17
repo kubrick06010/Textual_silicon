@@ -276,4 +276,21 @@
 	XCTAssertEqualObjects(config.dictionaryValue[@"disableTypingIndicators"], @(YES));
 }
 
+- (void)testChannelSettingSummaryInheritsGlobalAndOnlyOptsOut
+{
+	/* "Use default": the channel follows Preferences, whatever it says. */
+	XCTAssertEqualObjects([IRCTypingTracker channelSettingSummaryWithGlobalEnabled:YES channelOverride:NO], @"Inherited: On");
+	XCTAssertEqualObjects([IRCTypingTracker channelSettingSummaryWithGlobalEnabled:NO channelOverride:NO], @"Inherited: Off");
+
+	/* "Never": off in this channel; it cannot turn on what Preferences turns off. */
+	XCTAssertEqualObjects([IRCTypingTracker channelSettingSummaryWithGlobalEnabled:YES channelOverride:YES], @"Off in this channel");
+	XCTAssertEqualObjects([IRCTypingTracker channelSettingSummaryWithGlobalEnabled:NO channelOverride:YES], @"Off in this channel");
+
+	/* A new channel starts on "Use default" for both directions. */
+	IRCChannelConfig *config = [self channelConfigWithValues:@{}];
+
+	XCTAssertFalse(config.hideTypingIndicators);
+	XCTAssertFalse(config.disableSendingTypingIndicators);
+}
+
 @end
