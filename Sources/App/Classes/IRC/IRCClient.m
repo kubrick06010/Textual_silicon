@@ -10660,8 +10660,8 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			[self printDebugInformation:TXLocalizationNotNeeded(@"End of history from the server") inChannel:historyChannel];
 
-			if (insertsEarlierLines) {
-				[historyChannel.viewController endInsertingEarlierLines];
+			if (insertsEarlierLines && [historyChannel.viewController endInsertingEarlierLines] == NO) {
+				[self printDebugInformation:TXLocalizationNotNeeded(@"These earlier messages on the server are only joins and quits hidden by your event filter. Choose Load Earlier Messages again to go further back.") inChannel:historyChannel];
 			}
 		}
 	}

@@ -76,7 +76,9 @@ TEXTUAL_EXTERN BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLin
  position. They are not written to the local log (newer lines are already
  there) and do not change unread or highlight state. */
 - (void)beginInsertingEarlierLines;
-- (void)endInsertingEarlierLines;
+/* NO if nothing but debug lines (such as the history notices) was printed:
+ then nothing is inserted. */
+- (BOOL)endInsertingEarlierLines;
 
 /* The oldest line in the view, as @[msgid or "", Unix timestamp string or ""]. */
 - (void)oldestLineReferenceWithCompletionHandler:(void (^)(NSString * _Nullable messageIdentifier, NSDate * _Nullable date))completionHandler;

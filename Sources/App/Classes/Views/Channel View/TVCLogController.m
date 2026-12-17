@@ -87,6 +87,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) NSMutableArray<NSString *> *html;
 @property (nonatomic, strong) NSMutableArray<NSString *> *lineNumbers;
 @property (nonatomic, copy, nullable) TVCLogLine *lastLine; // For grouping within the batch
+@property (nonatomic, assign) NSUInteger contentLineCount; // Lines other than debug notices
 @end
 
 @implementation TVCLogControllerEarlierLines
@@ -1546,6 +1547,10 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	earlierLines.lastLine = logLine;
 
+	if (logLine.lineType != TVCLogLineTypeDebug) {
+		earlierLines.contentLineCount += 1;
+	}
+
 	TVCLogControllerPrintingBlock printBlock = ^(id operation) {
 		NSDictionary<NSString *, id> *resultInfo = nil;
 
@@ -1566,17 +1571,21 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	_enqueueBlock(printBlock)
 }
 
-- (void)endInsertingEarlierLines
+- (BOOL)endInsertingEarlierLines
 {
 	NSAssert([NSThread isMainThread], @"Call on the main thread");
 
 	TVCLogControllerEarlierLines *earlierLines = self.earlierLines;
 
 	if (earlierLines == nil) {
-		return;
+		return NO;
 	}
 
 	self.earlierLines = nil;
+
+	if (earlierLines.contentLineCount == 0) {
+		return NO;
+	}
 
 	/* Runs after the lines printed above (operations for a view are chained),
 	 and its main queue block after theirs. */
@@ -1592,6 +1601,8 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 	};
 
 	_enqueueBlock(insertBlock)
+
+	return YES;
 }
 
 - (void)oldestLineReferenceWithCompletionHandler:(void (^)(NSString * _Nullable messageIdentifier, NSDate * _Nullable date))completionHandler
