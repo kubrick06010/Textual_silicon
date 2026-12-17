@@ -80,6 +80,7 @@
 #import "TLOSpeechSynthesizerPrivate.h"
 #import "TDCLicenseManagerDialogPrivate.h"
 #import "TVCMainWindowPrivate.h"
+#import "IRCFishKeyStore.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -2792,8 +2793,64 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 }
 #endif
 
+- (void)fishLockButtonClicked:(id)sender
+{
+	IRCChannel *c = self.selectedChannel;
+
+	if (c == nil || self.attachedSheet != nil) {
+		return;
+	}
+
+	[[TXFishMenuController sharedController] presentSetKeyForChannel:c];
+}
+
+/* A conversation with a FiSH key shows it in the title bar: without this the
+ button reads "Not Encrypted" (the Off-the-Record state) in an encrypted
+ private conversation, and nothing at all in an encrypted channel. */
+- (BOOL)updateAccessoryViewLockButtonForFish
+{
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u == nil || c == nil || (c.isChannel == NO && c.isPrivateMessage == NO)) {
+		return NO;
+	}
+
+	IRCFishKeyEntry *fishKey = [u fishKeyEntryForChannel:c];
+
+	if (fishKey == nil) {
+		return NO;
+	}
+
+	TVCMainWindowTitlebarAccessoryViewLockButton *button = self.titlebarAccessoryViewLockButton;
+
+	button.action = @selector(fishLockButtonClicked:);
+
+	[button enableDrawingCustomBackgroundColor];
+
+	[button positionImageOnLeftSide];
+
+	button.title = ((fishKey.mode == IRCFishModeCBC) ? TXLocalizationNotNeeded(@"FiSH (CBC)") : TXLocalizationNotNeeded(@"FiSH (ECB)"));
+
+	button.toolTip = TXLocalizationNotNeeded(@"Messages in this conversation are encrypted with FiSH. Click to change the key.");
+
+	[button setIconAsLocked];
+
+	self.titlebarAccessoryView.hidden = NO;
+
+	[button sizeToFit];
+
+	return YES;
+}
+
 - (void)updateAccessoryViewLockButton
 {
+	if ([self updateAccessoryViewLockButtonForFish]) {
+		return;
+	}
+
+	self.titlebarAccessoryViewLockButton.toolTip = nil;
+
 	IRCClient *u = self.selectedClient;
 
 #if TEXTUAL_BUILT_WITH_ADVANCED_ENCRYPTION == 1

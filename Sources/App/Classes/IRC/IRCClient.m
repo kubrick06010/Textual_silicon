@@ -1826,6 +1826,8 @@ static NSString *IRCFishModeDisplayName(IRCFishMode mode)
 
 	[mainWindow() reloadTreeItem:channel];
 
+	[mainWindow() updateTitleFor:channel];
+
 	[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Encryption enabled for %@ (FiSH, %@)."), channel.name, IRCFishModeDisplayName(mode)]
 					  inChannel:channel];
 
@@ -1843,6 +1845,8 @@ static NSString *IRCFishModeDisplayName(IRCFishMode mode)
 	[[IRCFishKeyStore sharedStore] removeKeyForClientIdentifier:self.uniqueIdentifier target:channel.name];
 
 	[mainWindow() reloadTreeItem:channel];
+
+	[mainWindow() updateTitleFor:channel];
 
 	[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Encryption disabled for %@: messages are sent as plain text."), channel.name]
 					  inChannel:channel];
@@ -1933,6 +1937,8 @@ static NSString *IRCFishModeDisplayName(IRCFishMode mode)
 
 	if (query) {
 		[mainWindow() reloadTreeItem:query];
+
+		[mainWindow() updateTitleFor:query];
 	}
 
 	if (query) {
