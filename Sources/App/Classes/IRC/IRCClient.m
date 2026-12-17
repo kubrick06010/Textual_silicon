@@ -102,6 +102,9 @@
 #import "../Headers/TXNotificationEventPolicy.h"
 #import "../Headers/IRCTypingTracker.h"
 #import "../Headers/IRCv3Core.h"
+#import "../Headers/IRCFishCipher.h"
+#import "../Headers/IRCFishKeyExchange.h"
+#import "../Headers/IRCFishKeyStore.h"
 #import "TLOpenLink.h"
 #import "TLOSoundPlayer.h"
 #import "TLOSpeechSynthesizerPrivate.h"
@@ -258,6 +261,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, strong) IRCAddressBookMatchCache *addressBookMatchCache;
 @property (nonatomic, strong) IRCAddressBookUserTrackingContainer *trackedUsers;
 @property (nonatomic, strong) IRCTypingTracker *typingTracker;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, IRCFishKeyExchange *> *fishPendingKeyExchanges;
 @property (nonatomic, strong) IRCv3CapabilityNegotiator *capabilityNegotiator;
 @property (nonatomic, strong) IRCv3LabeledResponseTracker *labeledResponseTracker;
 @property (nonatomic, strong) IRCv3MessageDeduplicator *messageDeduplicator;
@@ -1688,7 +1692,26 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 
 - (NSUInteger)lengthOfEncryptedMessageDirectedAt:(NSString *)messageTo thatFitsWithinBounds:(NSUInteger)maximumLength
 {
-	return 0;
+	/* The caller budgets the whole line (TXMaximumIRCBodyLength), of which
+	 maximumLength is left for the message. With FiSH the encrypted text must
+	 fit there, so the plain text gets less. */
+	IRCFishKeyEntry *fishKey = [self fishKeyEntryForTarget:messageTo];
+
+	if (fishKey == nil || maximumLength >= TXMaximumIRCBodyLength) {
+		return 0;
+	}
+
+	NSUInteger plainLength = 0;
+
+	while ([IRCFishCipher encryptedLengthForMessageLength:(plainLength + 1) mode:fishKey.mode] <= maximumLength) {
+		plainLength += 1;
+	}
+
+	if (plainLength == 0) {
+		return 0;
+	}
+
+	return ((TXMaximumIRCBodyLength - maximumLength) + plainLength);
 }
 
 - (void)encryptMessage:(NSString *)messageBody directedAt:(NSString *)messageTo encodingCallback:(TLOEncryptionManagerEncodingDecodingCallbackBlock)encodingCallback injectionCallback:(TLOEncryptionManagerInjectCallbackBlock)injectionCallback
@@ -1697,6 +1720,11 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	NSParameterAssert(messageTo != nil);
 	NSParameterAssert(encodingCallback != nil);
 	NSParameterAssert(injectionCallback != nil);
+
+	/* FiSH: a key for this channel or person takes precedence. */
+	if (messageBody.length > 0 && [self _fishEncryptMessage:messageBody directedAt:messageTo encodingCallback:encodingCallback injectionCallback:injectionCallback]) {
+		return;
+	}
 
 #if TEXTUAL_BUILT_WITH_ADVANCED_ENCRYPTION == 1
 	/* Check if we are accepting encryption from this user */
@@ -1730,6 +1758,11 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 	NSParameterAssert(target != nil);
 	NSParameterAssert(decodingCallback != nil);
 
+	/* FiSH */
+	if ([self _fishDecryptMessage:messageBody from:messageFrom target:target decodingCallback:decodingCallback]) {
+		return;
+	}
+
 #if TEXTUAL_BUILT_WITH_ADVANCED_ENCRYPTION == 1
 	/* Check if we are accepting encryption from this user */
 	if (messageBody.length == 0 || [self encryptionAllowedForTarget:target lenient:YES] == NO) {
@@ -1748,6 +1781,275 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 										   to:[self encryptionAccountNameForLocalUser]
 							 decodingCallback:decodingCallback];
 #endif
+}
+
+#pragma mark -
+#pragma mark FiSH Encryption
+
+- (nullable IRCFishKeyEntry *)fishKeyEntryForTarget:(nullable NSString *)target
+{
+	if (target.length == 0) {
+		return nil;
+	}
+
+	return [[IRCFishKeyStore sharedStore] entryForClientIdentifier:self.uniqueIdentifier target:target];
+}
+
+- (nullable IRCFishKeyEntry *)fishKeyEntryForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if (channel.isChannel == NO && channel.isPrivateMessage == NO) {
+		return nil;
+	}
+
+	return [self fishKeyEntryForTarget:channel.name];
+}
+
+static NSString *IRCFishModeDisplayName(IRCFishMode mode)
+{
+	return ((mode == IRCFishModeCBC) ? @"CBC" : @"ECB");
+}
+
+- (BOOL)setFishKey:(NSString *)key mode:(IRCFishMode)mode storeInKeychain:(BOOL)storeInKeychain forChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(key != nil);
+	NSParameterAssert(channel != nil);
+
+	if (channel.isChannel == NO && channel.isPrivateMessage == NO) {
+		return NO;
+	}
+
+	if ([[IRCFishKeyStore sharedStore] setKey:key mode:mode storeInKeychain:storeInKeychain forClientIdentifier:self.uniqueIdentifier target:channel.name] == NO) {
+		return NO;
+	}
+
+	[mainWindow() reloadTreeItem:channel];
+
+	[mainWindow() updateTitleFor:channel];
+
+	[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Encryption enabled for %@ (FiSH, %@)."), channel.name, IRCFishModeDisplayName(mode)]
+					  inChannel:channel];
+
+	return YES;
+}
+
+- (void)removeFishKeyForChannel:(IRCChannel *)channel
+{
+	NSParameterAssert(channel != nil);
+
+	if ([self fishKeyEntryForChannel:channel] == nil) {
+		return;
+	}
+
+	[[IRCFishKeyStore sharedStore] removeKeyForClientIdentifier:self.uniqueIdentifier target:channel.name];
+
+	[mainWindow() reloadTreeItem:channel];
+
+	[mainWindow() updateTitleFor:channel];
+
+	[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Encryption disabled for %@: messages are sent as plain text."), channel.name]
+					  inChannel:channel];
+}
+
+- (BOOL)startFishKeyExchangeWithNickname:(NSString *)nickname
+{
+	NSParameterAssert(nickname != nil);
+
+	if (self.isLoggedIn == NO ||
+		[self stringIsNickname:nickname] == NO ||
+		[self stringIsChannelName:nickname] ||
+		[self nicknameIsMyself:nickname])
+	{
+		return NO;
+	}
+
+	IRCFishKeyExchange *exchange = [IRCFishKeyExchange new];
+
+	if (exchange == nil) {
+		return NO;
+	}
+
+	if (self.fishPendingKeyExchanges == nil) {
+		self.fishPendingKeyExchanges = [NSMutableDictionary dictionary];
+	}
+
+	self.fishPendingKeyExchanges[nickname.lowercaseString] = exchange;
+
+	[self send:@"NOTICE", nickname, [IRCFishKeyExchangeMessage textForType:IRCFishKeyExchangeMessageTypeInit publicKey:exchange.publicKey prefersCBC:YES], nil];
+
+	IRCChannel *query = [self findChannelOrCreate:nickname isPrivateMessage:YES];
+
+	if (query) {
+		[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Starting DH1080 key exchange with %@…"), nickname] inChannel:query];
+	}
+
+	return YES;
+}
+
+/* DH1080_INIT and DH1080_FINISH arrive as NOTICEs addressed to us. */
+- (BOOL)_fishReceiveKeyExchangeText:(NSString *)text from:(NSString *)nickname
+{
+	IRCFishKeyExchangeMessage *message = [IRCFishKeyExchangeMessage messageWithText:text];
+
+	if (message == nil || nickname.length == 0 || [self nicknameIsMyself:nickname]) {
+		return NO;
+	}
+
+	NSString *pendingKey = nickname.lowercaseString;
+
+	IRCFishKeyExchange *exchange = nil;
+
+	if (message.type == IRCFishKeyExchangeMessageTypeInit) {
+		exchange = [IRCFishKeyExchange new];
+	} else {
+		exchange = self.fishPendingKeyExchanges[pendingKey];
+
+		/* A reply nobody asked for is not allowed to set a key. */
+		if (exchange == nil) {
+			[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"Ignored a DH1080 key exchange reply from %@ that was not requested."), nickname]];
+
+			return YES;
+		}
+	}
+
+	[self.fishPendingKeyExchanges removeObjectForKey:pendingKey];
+
+	IRCChannel *query = [self findChannelOrCreate:nickname isPrivateMessage:YES];
+
+	NSString *sharedKey = [exchange sharedKeyWithPublicKey:message.publicKey];
+
+	if (sharedKey == nil) {
+		if (query) {
+			[self printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"DH1080 key exchange with %@ failed: the public key received is not valid."), nickname] inChannel:query];
+		}
+
+		return YES;
+	}
+
+	IRCFishMode mode = (message.prefersCBC ? IRCFishModeCBC : IRCFishModeECB);
+
+	if (message.type == IRCFishKeyExchangeMessageTypeInit) {
+		[self send:@"NOTICE", nickname, [IRCFishKeyExchangeMessage textForType:IRCFishKeyExchangeMessageTypeFinish publicKey:exchange.publicKey prefersCBC:message.prefersCBC], nil];
+	}
+
+	[[IRCFishKeyStore sharedStore] setKey:sharedKey mode:mode storeInKeychain:YES forClientIdentifier:self.uniqueIdentifier target:nickname];
+
+	if (query) {
+		[mainWindow() reloadTreeItem:query];
+
+		[mainWindow() updateTitleFor:query];
+	}
+
+	if (query) {
+		NSString *status = ((message.type == IRCFishKeyExchangeMessageTypeInit)
+							? TXLocalizationNotNeeded(@"%@ started a DH1080 key exchange. Encryption enabled for %@ (DH1080, %@).")
+							: TXLocalizationNotNeeded(@"%@ answered the DH1080 key exchange. Encryption enabled for %@ (DH1080, %@)."));
+
+		[self printDebugInformation:[NSString stringWithFormat:status, nickname, nickname, IRCFishModeDisplayName(mode)] inChannel:query];
+	}
+
+	return YES;
+}
+
+/* Room for the encrypted text in one line sent to target. */
+- (NSUInteger)_fishMaximumEncryptedLengthForTarget:(NSString *)target
+{
+	NSUInteger hostmaskLength = (self.userHostmask.length ?: 60);
+
+	/* ":" hostmask " PRIVMSG " target " :" with room for an ACTION, and "\r\n". */
+	NSUInteger overhead = (1 + hostmaskLength + 17 + target.length + 2 + 2);
+
+	if (overhead >= TXMaximumIRCBodyLength) {
+		return 0;
+	}
+
+	return (TXMaximumIRCBodyLength - overhead);
+}
+
+- (BOOL)_fishEncryptMessage:(NSString *)messageBody
+				 directedAt:(NSString *)messageTo
+		   encodingCallback:(TLOEncryptionManagerEncodingDecodingCallbackBlock)encodingCallback
+		  injectionCallback:(TLOEncryptionManagerInjectCallbackBlock)injectionCallback
+{
+	IRCFishKeyEntry *fishKey = [self fishKeyEntryForTarget:messageTo];
+
+	if (fishKey == nil) {
+		return NO;
+	}
+
+	NSArray<NSString *> *pieces = [IRCFishCipher encryptMessage:messageBody
+															 key:fishKey.key
+															mode:fishKey.mode
+										  maximumEncryptedLength:[self _fishMaximumEncryptedLengthForTarget:messageTo]];
+
+	if (pieces.count == 0) {
+		/* Never fall back to sending the plain text. */
+		IRCChannel *channel = [self findChannel:messageTo];
+
+		NSString *error = TXLocalizationNotNeeded(@"The message was not sent: it could not be encrypted with the FiSH key for this conversation.");
+
+		if (channel) {
+			[self printDebugInformation:error inChannel:channel];
+		} else {
+			[self printDebugInformation:error];
+		}
+
+		return YES;
+	}
+
+	/* With echo-message, the server's copy is shown (decrypted) instead. */
+	if ([self isCapabilityEnabled:ClientIRCv3SupportedCapabilityEchoMessage] == NO) {
+		encodingCallback(messageBody, YES);
+	}
+
+	for (NSString *piece in pieces) {
+		injectionCallback(piece);
+	}
+
+	return YES;
+}
+
+- (BOOL)_fishDecryptMessage:(NSString *)messageBody
+					   from:(NSString *)messageFrom
+					 target:(NSString *)target
+		   decodingCallback:(TLOEncryptionManagerEncodingDecodingCallbackBlock)decodingCallback
+{
+	if ([IRCFishCipher isEncryptedText:messageBody] == NO) {
+		return NO;
+	}
+
+	/* The conversation: the channel, or the other person in a private one
+	 (the recipient when this is our own message echoed back). */
+	NSString *conversation = target;
+
+	if ([self stringIsChannelName:target] == NO && [self nicknameIsMyself:messageFrom] == NO) {
+		conversation = messageFrom;
+	}
+
+	IRCFishKeyEntry *fishKey = [self fishKeyEntryForTarget:conversation];
+
+	if (fishKey == nil) {
+		return NO; // Shown as received
+	}
+
+	BOOL wasTruncated = NO;
+
+	NSString *decrypted = [IRCFishCipher decryptText:messageBody key:fishKey.key wasTruncated:&wasTruncated];
+
+	if (decrypted == nil) {
+		decodingCallback(TXLocalizationNotNeeded(@"[Encrypted message that could not be decrypted: the sender may use a different key]"), NO);
+
+		return YES;
+	}
+
+	if (wasTruncated) {
+		decrypted = [decrypted stringByAppendingString:TXLocalizationNotNeeded(@" [cut short by the server]")];
+	}
+
+	decodingCallback(decrypted, YES);
+
+	return YES;
 }
 
 - (void)encryptionAuthenticateUser:(NSString *)nickname
@@ -7797,9 +8099,23 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 		}
 	}
 
-	/* Even though OTR doesn't allow channel decryption, we still wrap everything
-	 in a decryption block because Blowfish plugin may swizzle the logic.
-	 That plugin does support channel decryption. */
+	/* FiSH DH1080 key exchange messages are handled, not shown
+	 (including our own, when echo-message sends them back). */
+	if (lineType == TVCLogLineTypeNotice &&
+		m.senderIsServer == NO &&
+		[text hasPrefix:@"DH1080_"])
+	{
+		if ([self nicknameIsMyself:m.senderNickname]) {
+			return;
+		}
+
+		if ([self nicknameIsMyself:target] && [self _fishReceiveKeyExchangeText:text from:m.senderNickname]) {
+			return;
+		}
+	}
+
+	/* Everything goes through the decryption block: OTR only applies to
+	 private messages, but FiSH also decrypts channel messages. */
 	BOOL performDecryption = YES;
 
 	TLOEncryptionManagerEncodingDecodingCallbackBlock decryptionBlock = nil;
@@ -9099,6 +9415,15 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	}
 
 	BOOL myself = [self nicknameIsMyself:oldNickname];
+
+	/* A FiSH key for a private conversation follows the person. */
+	if (myself == NO) {
+		IRCChannel *oldQuery = [self findChannel:oldNickname];
+
+		if (oldQuery.isPrivateMessage) {
+			[[IRCFishKeyStore sharedStore] moveKeyForClientIdentifier:self.uniqueIdentifier fromTarget:oldNickname toTarget:newNickname];
+		}
+	}
 
 	/* Find address book entry for old nickname and update tracking
 	 status. This entry will also be used later on,	 when printing, 

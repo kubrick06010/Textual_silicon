@@ -147,6 +147,16 @@ Each server in the sidebar shows its state before its name: a filled dot when co
 
 When the optional advanced-encryption components are present, private conversations may expose Off-the-Record (OTR) actions. Verify fingerprints with the other participant through an independent channel before treating a conversation as authenticated. OTR does not make a public channel private and does not protect against a compromised endpoint.
 
+### FiSH encryption
+
+FiSH encrypts the text of messages in a channel or private conversation with a shared key, and works with other clients that support it (mIRC with FiSH, HexChat, irssi, WeeChat and others). It is **compatibility encryption, not strong security**: it uses Blowfish, nothing detects altered messages, and anyone with the key can read the conversation. The server sees only encrypted text, but it still sees who talks to whom and when.
+
+- **Set a key:** **Channel › Encryption (FiSH) › Set Encryption Key…** (also in the right-click menu of a channel or private conversation in the sidebar), or type `/setkey key` in that conversation. Choose **CBC**; if the others cannot read your messages, their client may only support **ECB**, the older mode; with `/setkey`, write `ecb:key` for ECB (`cbc:key` or no prefix is CBC). Keys are stored in the Keychain unless you turn that off in the sheet. Share keys privately, never in the conversation itself. Keys with spaces can only be set in the sheet.
+- **Key exchange (DH1080):** in a private conversation, **Key Exchange (DH1080)…** or `/keyx` agrees on a key with the other person automatically, if their client supports it. Nothing proves who answered, so someone able to change messages between you (such as a server operator) could read the conversation.
+- **What you see:** a green padlock after the channel or conversation name in the sidebar; **FiSH (CBC)** or **FiSH (ECB)** in the title bar, which opens the key sheet when clicked; and a padlock at the start of each message that was encrypted (styles with their own padlock show theirs instead). Messages that cannot be decrypted (the sender uses a different key) are shown as such, not as unreadable text. Messages without a padlock in an encrypted conversation were sent unencrypted.
+- **Other commands:** `/delkey` removes the key; `/key` shows whether a key is set, its mode and where it is kept (never the key itself). Each command takes an optional channel or nickname first, as in `/setkey alice key`.
+- With a key set, a message that cannot be encrypted is not sent at all.
+
 ## Scripts and styles
 
 Textual supports custom styles and scripts. Treat both as code: install only content you trust, review permissions and network access, and keep backups before changing a working configuration.

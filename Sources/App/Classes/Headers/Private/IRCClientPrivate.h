@@ -39,6 +39,8 @@
 #import "IRCClient.h"
 #import "IRCv3Core.h"
 
+#import "IRCFishKeyStore.h"
+
 NS_ASSUME_NONNULL_BEGIN
 
 @class TLOSpokenNotification;
@@ -82,6 +84,12 @@ enum : NSUInteger {
 - (void)selectFirstChannelInChannelList;
 
 - (void)reloadServerListItems;
+
+/* FiSH encryption (see IRCFishCipher.h). Keys are per server and conversation. */
+- (nullable IRCFishKeyEntry *)fishKeyEntryForChannel:(IRCChannel *)channel;
+- (BOOL)setFishKey:(NSString *)key mode:(IRCFishMode)mode storeInKeychain:(BOOL)storeInKeychain forChannel:(IRCChannel *)channel;
+- (void)removeFishKeyForChannel:(IRCChannel *)channel;
+- (BOOL)startFishKeyExchangeWithNickname:(NSString *)nickname; // DH1080; private conversations only
 
 - (void)updateStoredChannelList;
 

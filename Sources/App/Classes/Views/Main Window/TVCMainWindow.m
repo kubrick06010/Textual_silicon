@@ -80,6 +80,7 @@
 #import "TLOSpeechSynthesizerPrivate.h"
 #import "TDCLicenseManagerDialogPrivate.h"
 #import "TVCMainWindowPrivate.h"
+#import "IRCFishKeyStore.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -1939,7 +1940,130 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 		return;
 	}
 
+	if ([self handleFishSlashCommand:plainStringValue]) {
+		return;
+	}
+
 	[self.selectedClient inputText:stringValue asCommand:command];
+}
+
+/* FiSH: /setkey [target] [cbc:|ecb:]key, /delkey [target], /key [target],
+ /keyx [nickname]. Handled here so a key is never sent to the server as an
+ unknown command. */
+- (BOOL)handleFishSlashCommand:(NSString *)inputString
+{
+	NSString *trimmed = [inputString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	if ([trimmed hasPrefix:@"/"] == NO) {
+		return NO;
+	}
+
+	NSRange space = [trimmed rangeOfString:@" "];
+
+	NSString *command = ((space.location == NSNotFound) ? trimmed : [trimmed substringToIndex:space.location]).lowercaseString;
+
+	NSString *argument = ((space.location == NSNotFound) ? @"" : [[trimmed substringFromIndex:(space.location + 1)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]);
+
+	if ([@[@"/setkey", @"/delkey", @"/key", @"/keyx"] containsObject:command] == NO) {
+		return NO;
+	}
+
+	IRCClient *client = self.selectedClient;
+	IRCChannel *channel = self.selectedChannel;
+
+	if (client == nil) {
+		return YES;
+	}
+
+	void (^printUsage)(NSString *) = ^(NSString *message) {
+		if (channel) {
+			[client printDebugInformation:message inChannel:channel];
+		} else {
+			[client printDebugInformation:message];
+		}
+	};
+
+	/* An optional first word naming a channel or a private conversation. */
+	IRCChannel *target = channel;
+
+	if (argument.length > 0) {
+		NSRange argumentSpace = [argument rangeOfString:@" "];
+
+		NSString *firstWord = ((argumentSpace.location == NSNotFound) ? argument : [argument substringToIndex:argumentSpace.location]);
+
+		IRCChannel *named = [client findChannel:firstWord];
+
+		BOOL takesKeyAfterTarget = [command isEqualToString:@"/setkey"];
+
+		/* "/setkey alice key": classic FiSH syntax names the target first, so open
+		 the private conversation if needed. Keys with spaces go through the sheet. */
+		if (named == nil && takesKeyAfterTarget && argumentSpace.location != NSNotFound) {
+			if ([client stringIsChannelName:firstWord]) {
+				[client printDebugInformation:[NSString stringWithFormat:TXLocalizationNotNeeded(@"You are not in %@."), firstWord]];
+
+				return YES;
+			} else if ([client stringIsNickname:firstWord]) {
+				named = [client findChannelOrCreate:firstWord isPrivateMessage:YES];
+			}
+		}
+
+		if (named != nil && (named.isChannel || named.isPrivateMessage) &&
+			(takesKeyAfterTarget == NO || argumentSpace.location != NSNotFound))
+		{
+			target = named;
+
+			argument = ((argumentSpace.location == NSNotFound) ? @"" : [[argument substringFromIndex:(argumentSpace.location + 1)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]);
+		} else if ([command isEqualToString:@"/keyx"]) {
+			[client startFishKeyExchangeWithNickname:firstWord];
+
+			return YES;
+		}
+	}
+
+	if (target == nil || (target.isChannel == NO && target.isPrivateMessage == NO)) {
+		printUsage(TXLocalizationNotNeeded(@"FiSH keys are set for a channel or a private conversation: select one, or name it after the command."));
+
+		return YES;
+	}
+
+	if ([command isEqualToString:@"/setkey"]) {
+		if (argument.length == 0) {
+			[[TXFishMenuController sharedController] presentSetKeyForChannel:target];
+
+			return YES;
+		}
+
+		IRCFishMode mode = IRCFishModeCBC;
+
+		NSString *key = [IRCFishKeyStore keyFromText:argument mode:&mode defaultMode:IRCFishModeCBC];
+
+		if ([client setFishKey:key mode:mode storeInKeychain:YES forChannel:target] == NO) {
+			printUsage(TXLocalizationNotNeeded(@"Usage: /setkey [#channel or nickname] [cbc: or ecb:]key"));
+		}
+	} else if ([command isEqualToString:@"/delkey"]) {
+		if ([client fishKeyEntryForChannel:target] == nil) {
+			printUsage([NSString stringWithFormat:TXLocalizationNotNeeded(@"There is no FiSH key for %@."), target.name]);
+		} else {
+			[client removeFishKeyForChannel:target];
+		}
+	} else if ([command isEqualToString:@"/key"]) {
+		IRCFishKeyEntry *entry = [client fishKeyEntryForChannel:target];
+
+		if (entry == nil) {
+			printUsage([NSString stringWithFormat:TXLocalizationNotNeeded(@"There is no FiSH key for %@."), target.name]);
+		} else {
+			printUsage([NSString stringWithFormat:TXLocalizationNotNeeded(@"%@ is encrypted with FiSH (%@), key %@. The key itself is not shown."),
+						target.name,
+						((entry.mode == IRCFishModeCBC) ? @"CBC" : @"ECB"),
+						(entry.storedInKeychain ? TXLocalizationNotNeeded(@"stored in the Keychain") : TXLocalizationNotNeeded(@"kept for this session only"))]);
+		}
+	} else if ([command isEqualToString:@"/keyx"]) {
+		if (target.isPrivateMessage == NO || [client startFishKeyExchangeWithNickname:target.name] == NO) {
+			printUsage(TXLocalizationNotNeeded(@"Usage: /keyx nickname (DH1080 key exchange, private conversations only, while connected)"));
+		}
+	}
+
+	return YES;
 }
 
 - (BOOL)handleTypingSlashCommand:(NSString *)inputString
@@ -2669,8 +2793,64 @@ static CGFloat const TVCMainWindowReplyComposerBarHeight = 26.0;
 }
 #endif
 
+- (void)fishLockButtonClicked:(id)sender
+{
+	IRCChannel *c = self.selectedChannel;
+
+	if (c == nil || self.attachedSheet != nil) {
+		return;
+	}
+
+	[[TXFishMenuController sharedController] presentSetKeyForChannel:c];
+}
+
+/* A conversation with a FiSH key shows it in the title bar: without this the
+ button reads "Not Encrypted" (the Off-the-Record state) in an encrypted
+ private conversation, and nothing at all in an encrypted channel. */
+- (BOOL)updateAccessoryViewLockButtonForFish
+{
+	IRCClient *u = self.selectedClient;
+	IRCChannel *c = self.selectedChannel;
+
+	if (u == nil || c == nil || (c.isChannel == NO && c.isPrivateMessage == NO)) {
+		return NO;
+	}
+
+	IRCFishKeyEntry *fishKey = [u fishKeyEntryForChannel:c];
+
+	if (fishKey == nil) {
+		return NO;
+	}
+
+	TVCMainWindowTitlebarAccessoryViewLockButton *button = self.titlebarAccessoryViewLockButton;
+
+	button.action = @selector(fishLockButtonClicked:);
+
+	[button enableDrawingCustomBackgroundColor];
+
+	[button positionImageOnLeftSide];
+
+	button.title = ((fishKey.mode == IRCFishModeCBC) ? TXLocalizationNotNeeded(@"FiSH (CBC)") : TXLocalizationNotNeeded(@"FiSH (ECB)"));
+
+	button.toolTip = TXLocalizationNotNeeded(@"Messages in this conversation are encrypted with FiSH. Click to change the key.");
+
+	[button setIconAsLocked];
+
+	self.titlebarAccessoryView.hidden = NO;
+
+	[button sizeToFit];
+
+	return YES;
+}
+
 - (void)updateAccessoryViewLockButton
 {
+	if ([self updateAccessoryViewLockButtonForFish]) {
+		return;
+	}
+
+	self.titlebarAccessoryViewLockButton.toolTip = nil;
+
 	IRCClient *u = self.selectedClient;
 
 #if TEXTUAL_BUILT_WITH_ADVANCED_ENCRYPTION == 1

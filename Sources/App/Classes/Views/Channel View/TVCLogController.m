@@ -57,7 +57,7 @@
 #import "TLOLinkParser.h"
 #import "TLOLocalization.h"
 #import "TVCLogViewPrivate.h"
-#import "TVCLogLine.h"
+#import "TVCLogLinePrivate.h"
 #import "TVCLogRenderer.h"
 #import "TVCLogControllerHistoricLogFilePrivate.h"
 #import "TVCLogControllerInlineMediaServicePrivate.h"
@@ -895,9 +895,21 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 		}
 
 		if (firstTimeLoadingHistory) {
-			NSString *newestLineNumber = lastLine.uniqueIdentifier;
+			/* The newest line that really is from a previous session. A conversation
+			 that was created and received messages while not visible loads them
+			 here too, but they belong to the current session: the "Current Session"
+			 marker must not be drawn below them. */
+			TVCLogLine *newestPreviousSessionLine = nil;
 
-			self.newestLineNumberFromPreviousSession = newestLineNumber;
+			for (TVCLogLine *line in linesToRender.reverseObjectEnumerator) {
+				if (line.fromCurrentSession == NO) {
+					newestPreviousSessionLine = line;
+
+					break;
+				}
+			}
+
+			self.newestLineNumberFromPreviousSession = newestPreviousSessionLine.uniqueIdentifier;
 		}
 
 		[self reloadOldLines:linesToRender isReload:(firstTimeLoadingHistory == NO || hasDormantLinesInSession)];
@@ -1874,6 +1886,20 @@ BOOL TVCLogLineShouldGroupWithPreviousLine(TVCLogLine *currentLine,
 
 	if (logLine.isEncrypted) {
 		templateAttributes[@"isEncrypted"] = @(YES);
+
+		/* Rendered here, not as a {{> partial}}: a partial is looked up only next to
+		 the template that includes it, so a style that customizes the padlock but
+		 not the whole message template never had its padlock shown. The theme
+		 looks in the style first and then in the default templates. */
+		GRMustacheTemplate *lockTemplate = [theme() templateWithName:@"encryptedMessageLock"];
+
+		if (lockTemplate) {
+			NSString *lockHTML = [TVCLogRenderer renderTemplate:lockTemplate attributes:pathAttributes];
+
+			if (lockHTML) {
+				templateAttributes[@"encryptedMessageLockTemplate"] = lockHTML;
+			}
+		}
 	}
 
 	// ---- //
