@@ -281,6 +281,7 @@ NSString * const IRCClientUserNicknameChangedNotification = @"IRCClientUserNickn
 @property (nonatomic, assign) NSTimeInterval chatHistoryReferenceTimeAtConnect;
 @property (nonatomic, assign) NSUInteger chatHistoryBatchProcessingDepth;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *earlierMessagesRequests; // label (or "target:<name>") → lowercase target
+@property (nonatomic, strong) NSMutableDictionary<NSString *, IRCMessage *> *earlierMessagesOldestReplayed; // lowercase target → oldest message a Load Earlier Messages reply carried
 @property (nonatomic, assign) BOOL echoMessageAwaitingMessageTags;
 @property (nonatomic, strong) IRCSpeakerActivityTracker *speakerActivityTracker;
 @property (nonatomic, assign) BOOL wantsPrimaryNicknameReclaim;
@@ -3527,6 +3528,16 @@ static NSString *IRCFishModeDisplayName(IRCFishMode mode)
 			return;
 		}
 
+		/* A reply can carry only lines that are not shown (joins and quits hidden
+		 by the event filter): continue from the oldest message the server already
+		 sent, or the same page would be requested again. */
+		IRCMessage *oldestReplayed = self.earlierMessagesOldestReplayed[lowercaseTarget];
+
+		if (oldestReplayed && (date == nil || [oldestReplayed.receivedAt compare:date] == NSOrderedAscending)) {
+			messageIdentifier = oldestReplayed.messageIdentifier;
+			date = oldestReplayed.receivedAt;
+		}
+
 		/* Nothing in the view: the latest messages are the earliest we lack. */
 		NSString *reference = IRCv3ChatHistoryReferenceString(messageIdentifier, (date ?: [NSDate date]));
 
@@ -3571,6 +3582,36 @@ static NSString *IRCFishModeDisplayName(IRCFishMode mode)
 	}];
 
 	return YES;
+}
+
+/* Replies are in ascending order: the first message is the oldest. */
+- (void)_rememberOldestEarlierMessageInBatchMessage:(IRCMessageBatchMessage *)batchMessage channel:(IRCChannel *)channel
+{
+	for (id queuedEntry in batchMessage.queuedEntries) {
+		if ([queuedEntry isKindOfClass:[IRCMessage class]] == NO) {
+			continue;
+		}
+
+		IRCMessage *message = queuedEntry;
+
+		if (message.receivedAt == nil) {
+			continue;
+		}
+
+		if (self.earlierMessagesOldestReplayed == nil) {
+			self.earlierMessagesOldestReplayed = [NSMutableDictionary dictionary];
+		}
+
+		NSString *lowercaseTarget = channel.name.lowercaseString;
+
+		IRCMessage *previous = self.earlierMessagesOldestReplayed[lowercaseTarget];
+
+		if (previous == nil || [message.receivedAt compare:previous.receivedAt] == NSOrderedAscending) {
+			self.earlierMessagesOldestReplayed[lowercaseTarget] = message;
+		}
+
+		return;
+	}
 }
 
 /* YES (and the request is forgotten) if this history batch answers Load Earlier Messages. */
@@ -7385,6 +7426,7 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 	}
 
 	[self.earlierMessagesRequests removeAllObjects];
+	[self.earlierMessagesOldestReplayed removeAllObjects];
 }
 
 - (void)changeStateOff
@@ -10592,6 +10634,8 @@ replyToMessageIdentifier:record.replyToMessageIdentifier];
 
 			if (insertsEarlierLines) {
 				[historyChannel.viewController beginInsertingEarlierLines];
+
+				[self _rememberOldestEarlierMessageInBatchMessage:batchMessage channel:historyChannel];
 			}
 
 			[self printDebugInformation:TXLocalizationNotNeeded(@"History from the server") inChannel:historyChannel];

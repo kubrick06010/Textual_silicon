@@ -1967,15 +1967,33 @@
 				return markUnsentLineResolved(getBuffer(), token, document);
 			},
 
-			/* Load Earlier Messages: the oldest line in the view as [msgid, timestamp]. */
+			/* Load Earlier Messages: the oldest line in the view as [msgid, timestamp].
+			 Oldest by time, not the first in the document: local notices such as
+			 "History from the server" carry the time they were printed and can sit
+			 above older lines. */
 			oldestLineReference: function () {
-				var line = getBuffer().querySelector("div.line[data-timestamp]");
+				var lines = getBuffer().querySelectorAll("div.line[data-timestamp]");
+				var oldestLine = null;
+				var oldestTime = 0;
 
-				if (!line) {
+				for (var i = 0; i < lines.length; i++) {
+					var time = parseFloat(lines[i].getAttribute("data-timestamp"));
+
+					if (isNaN(time) || time <= 0) {
+						continue;
+					}
+
+					if (oldestLine === null || time < oldestTime) {
+						oldestLine = lines[i];
+						oldestTime = time;
+					}
+				}
+
+				if (oldestLine === null) {
 					return ["", ""];
 				}
 
-				return [line.getAttribute("data-msgid") || "", line.getAttribute("data-timestamp") || ""];
+				return [oldestLine.getAttribute("data-msgid") || "", oldestLine.getAttribute("data-timestamp") || ""];
 			},
 
 			/* Load Earlier Messages: insert lines above the oldest one, keeping the
