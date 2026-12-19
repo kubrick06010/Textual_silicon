@@ -969,11 +969,12 @@
 			"body[data-silicon-ircv3=\"1\"] .silicon-hover-anchor {",
 			"  display: inline-block;",
 			"}",
+			/* While hidden, the bar is parked on the side of the anchor where overflow cannot be
+			   scrolled to: otherwise long messages give the view a horizontal scroller. */
 			".silicon-hover-actions {",
 			"  position: absolute;",
-			"  left: 8px;",
-			"  top: 50%;",
-			"  transform: translateY(-50%);",
+			"  right: 0;",
+			"  top: 0;",
 			"  display: inline-flex;",
 			"  align-items: center;",
 			"  gap: 1px;",
@@ -987,7 +988,10 @@
 			"  font-family: -apple-system, BlinkMacSystemFont, sans-serif;",
 			"  opacity: 0;",
 			"  pointer-events: none;",
-			"  transition: opacity 0.1s ease;",
+			"}",
+			"body[dir=\"rtl\"] .silicon-hover-actions {",
+			"  right: auto;",
+			"  left: 0;",
 			"}",
 			"body[data-appearance=\"dark\"] .silicon-hover-actions {",
 			"  background-color: rgba(42, 44, 50, 0.97);",
@@ -997,6 +1001,10 @@
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid]:hover .silicon-hover-actions,",
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-picker-open .silicon-hover-actions,",
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-kb-focus .silicon-hover-actions {",
+			"  right: auto;",
+			"  left: var(--silicon-bar-left, 8px);",
+			"  top: var(--silicon-bar-top, 0);",
+			"  transition: opacity 0.1s ease;",
 			"  opacity: 1;",
 			"  pointer-events: auto;",
 			"}",
@@ -1291,9 +1299,6 @@
 				return;
 			}
 
-			bar.style.left = "";
-			bar.style.top = "";
-
 			var viewportWidth = document.documentElement.clientWidth || window.innerWidth || 0;
 			var viewportHeight = document.documentElement.clientHeight || window.innerHeight || 0;
 
@@ -1301,29 +1306,33 @@
 				return;
 			}
 
-			var rect = bar.getBoundingClientRect();
+			/* The messages may have a scroller of their own, which the viewport width includes */
+			var rightEdge = Math.min(viewportWidth, getBuffer().getBoundingClientRect().right) - 10;
+			var size = bar.getBoundingClientRect();
+			var anchor = bar.parentNode.getBoundingClientRect();
+			var inlineTop = anchor.top - size.height / 2;
 			var textRects = collectTextRects(lineElement);
-			var textTop = rect.top;
-			var textBottom = rect.bottom;
+			var textTop = inlineTop;
+			var textBottom = inlineTop + size.height;
 
 			for (var i = 0; i < textRects.length; i++) {
 				textTop = (i === 0) ? textRects[i].top : Math.min(textTop, textRects[i].top);
 				textBottom = (i === 0) ? textRects[i].bottom : Math.max(textBottom, textRects[i].bottom);
 			}
 
-			var left = Math.max(0, Math.min(rect.left, viewportWidth - 10 - rect.width));
+			var left = Math.max(0, Math.min(anchor.left + 8, rightEdge - size.width));
 
 			var position = chooseActionBarPosition([
-				{ left: left, top: rect.top },
-				{ left: left, top: textTop - rect.height },
+				{ left: left, top: inlineTop },
+				{ left: left, top: textTop - size.height },
 				{ left: left, top: textBottom }
-			], rect.width, rect.height, textRects.concat(
+			], size.width, size.height, textRects.concat(
 				collectLinkRects(lineElement.previousElementSibling),
 				collectLinkRects(lineElement.nextElementSibling)
 			), viewportHeight);
 
-			bar.style.left = Math.round(8 + position.left - rect.left) + "px";
-			bar.style.top = Math.round(position.top - rect.top) + "px";
+			bar.style.setProperty("--silicon-bar-left", Math.round(position.left - anchor.left) + "px");
+			bar.style.setProperty("--silicon-bar-top", Math.round(position.top - anchor.top) + "px");
 		}
 
 		function positionEmojiPopover(lineElement) {
