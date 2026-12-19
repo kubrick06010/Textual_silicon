@@ -358,7 +358,7 @@
 			chipElement.setAttribute("data-resolved", "1");
 			chipElement.setAttribute("role", "button");
 			chipElement.setAttribute("tabindex", "0");
-			chipElement.setAttribute("title", "Jump to referenced message");
+			chipElement.setAttribute("title", "Jump to referenced message: " + targetMeta.preview);
 		} else {
 			/* The original is not in this view (older than the loaded history, or one of our own
 			 messages sent without echo-message, which never gets a msgid). Not a link. */
@@ -726,6 +726,40 @@
 		return currentIndex;
 	}
 
+	/* First candidate that covers none of the obstacles, else the one that covers the least.
+	 * A bar slightly taller than a row of text may graze the next row: that is not covering it. */
+	function chooseActionBarPosition(candidates, width, height, obstacles, viewportHeight) {
+		var best = candidates[0];
+		var bestCovered = Infinity;
+
+		for (var i = 0; i < candidates.length; i++) {
+			var c = candidates[i];
+
+			if (i > 0 && (c.top < 0 || c.top + height > viewportHeight)) {
+				continue;
+			}
+
+			var covered = 0;
+
+			for (var j = 0; j < obstacles.length; j++) {
+				var o = obstacles[j];
+				var x = Math.min(o.right, c.left + width) - Math.max(o.left, c.left);
+				var y = Math.min(o.bottom, c.top + height) - Math.max(o.top, c.top);
+
+				if (x > 1 && y > (o.bottom - o.top) * 0.3) {
+					covered += x * y;
+				}
+			}
+
+			if (covered < bestCovered) {
+				best = c;
+				bestCovered = covered;
+			}
+		}
+
+		return best;
+	}
+
 	function isEmptyLineClickTarget(lineElement, target) {
 		if (lineElement == null || target == null) {
 			return false;
@@ -762,6 +796,7 @@
 			markUnsentLineResolved: markUnsentLineResolved,
 			findFocusableMessageLines: findFocusableMessageLines,
 			computeNextFocusIndex: computeNextFocusIndex,
+			chooseActionBarPosition: chooseActionBarPosition,
 			isEmptyLineClickTarget: isEmptyLineClickTarget
 		};
 	}
@@ -785,6 +820,7 @@
 			"}",
 			".silicon-code-block {",
 			"  display: block;",
+			"  text-indent: 0;",
 			"  white-space: pre-wrap;",
 			"  padding: 7px 10px;",
 			"  margin: 3px 0;",
@@ -794,13 +830,22 @@
 			"  background-color: rgba(255, 255, 255, 0.08);",
 			"  border-color: rgba(255, 255, 255, 0.16);",
 			"}",
+			/* Nickname indentation sets a negative text-indent on the line, which is inherited:
+			   without this reset the start of the text is drawn outside the widget and clipped. */
+			".silicon-reply-ref,",
+			".silicon-reactions,",
+			".silicon-hover-anchor,",
+			".silicon-unsent-badge {",
+			"  text-indent: 0;",
+			"}",
 			/* IRCv3 reply reference chip */
 			".silicon-reply-ref {",
 			"  display: flex;",
-			"  align-items: center;",
+			"  align-items: flex-start;",
+			"  box-sizing: border-box;",
 			"  gap: 5px;",
 			"  width: fit-content;",
-			"  max-width: 92%;",
+			"  max-width: 100%;",
 			"  margin: 0 0 3px 0;",
 			"  padding: 2px 8px 2px 6px;",
 			"  border-left: 2.5px solid rgba(56, 132, 255, 0.72);",
@@ -838,10 +883,15 @@
 			"  font-weight: 600;",
 			"  flex-shrink: 0;",
 			"}",
+			/* Wraps up to three rows, then ends in an ellipsis (full preview in the tooltip) */
 			".silicon-reply-snippet {",
-			"  white-space: nowrap;",
+			"  display: -webkit-box;",
+			"  -webkit-box-orient: vertical;",
+			"  -webkit-line-clamp: 3;",
+			"  min-width: 0;",
 			"  overflow: hidden;",
-			"  text-overflow: ellipsis;",
+			"  white-space: normal;",
+			"  overflow-wrap: anywhere;",
 			"}",
 			/* Flash highlight when jumping to referenced message */
 			"@keyframes silicon-reply-flash-anim {",
@@ -896,7 +946,7 @@
 			"  display: inline-flex;",
 			"}",
 			/* Inline-anchored hover action toolbar right after message text
-			   (zero layout footprint via 0x0 anchor; clamped inside viewport on hover/focus) */
+			   (zero layout footprint via 0x0 anchor; placed clear of the text on hover/focus) */
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid] {",
 			"  position: relative;",
 			"}",
@@ -949,6 +999,11 @@
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-kb-focus .silicon-hover-actions {",
 			"  opacity: 1;",
 			"  pointer-events: auto;",
+			"}",
+			/* Never in the way while text is being selected with the mouse */
+			"body[data-silicon-ircv3=\"1\"][data-silicon-selecting=\"1\"] div.line[data-msgid] .silicon-hover-actions {",
+			"  opacity: 0;",
+			"  pointer-events: none;",
 			"}",
 			".silicon-hover-btn {",
 			"  border: 0;",
@@ -1170,7 +1225,62 @@
 			kbEmojiIndex = -1;
 		}
 
-		function clampActionBarPosition(lineElement) {
+		function collectClientRects(node, into) {
+			var rects = node.getClientRects();
+
+			for (var i = 0; i < rects.length; i++) {
+				if (rects[i].width > 0 && rects[i].height > 0) {
+					into.push(rects[i]);
+				}
+			}
+		}
+
+		/* Rectangles of the rendered text of a line, without our own widgets */
+		function collectTextRects(lineElement) {
+			var rects = [];
+			var body = getMessageBodyContainer(lineElement);
+
+			if (body == null) {
+				return rects;
+			}
+
+			(function walk(node) {
+				for (var child = node.firstChild; child; child = child.nextSibling) {
+					if (child.nodeType === 3) {
+						if (/\S/.test(child.nodeValue || "")) {
+							var range = document.createRange();
+							range.selectNodeContents(child);
+							collectClientRects(range, rects);
+						}
+					} else if (child.nodeType === 1 &&
+							   elementHasClass(child, "silicon-hover-anchor") === false &&
+							   elementHasClass(child, "inlineMediaContainer") === false)
+					{
+						walk(child);
+					}
+				}
+			})(body);
+
+			return rects;
+		}
+
+		function collectLinkRects(lineElement) {
+			var rects = [];
+
+			if (lineElement && elementHasClass(lineElement, "line")) {
+				var links = lineElement.querySelectorAll("a");
+
+				for (var i = 0; i < links.length; i++) {
+					collectClientRects(links[i], rects);
+				}
+			}
+
+			return rects;
+		}
+
+		/* Place the action bar where it covers neither the text of its own message nor a link of
+		 the messages next to it: after the text when it fits, otherwise above or below it. */
+		function positionActionBar(lineElement) {
 			if (!lineElement || !lineElement.querySelector) {
 				return;
 			}
@@ -1181,18 +1291,39 @@
 				return;
 			}
 
-			bar.style.left = "8px";
+			bar.style.left = "";
+			bar.style.top = "";
 
 			var viewportWidth = document.documentElement.clientWidth || window.innerWidth || 0;
+			var viewportHeight = document.documentElement.clientHeight || window.innerHeight || 0;
 
-			if (viewportWidth > 0) {
-				var rect = bar.getBoundingClientRect();
-				var overflowRight = rect.right - (viewportWidth - 10);
-
-				if (overflowRight > 0) {
-					bar.style.left = Math.round(8 - overflowRight) + "px";
-				}
+			if (viewportWidth <= 0 || viewportHeight <= 0) {
+				return;
 			}
+
+			var rect = bar.getBoundingClientRect();
+			var textRects = collectTextRects(lineElement);
+			var textTop = rect.top;
+			var textBottom = rect.bottom;
+
+			for (var i = 0; i < textRects.length; i++) {
+				textTop = (i === 0) ? textRects[i].top : Math.min(textTop, textRects[i].top);
+				textBottom = (i === 0) ? textRects[i].bottom : Math.max(textBottom, textRects[i].bottom);
+			}
+
+			var left = Math.max(0, Math.min(rect.left, viewportWidth - 10 - rect.width));
+
+			var position = chooseActionBarPosition([
+				{ left: left, top: rect.top },
+				{ left: left, top: textTop - rect.height },
+				{ left: left, top: textBottom }
+			], rect.width, rect.height, textRects.concat(
+				collectLinkRects(lineElement.previousElementSibling),
+				collectLinkRects(lineElement.nextElementSibling)
+			), viewportHeight);
+
+			bar.style.left = Math.round(8 + position.left - rect.left) + "px";
+			bar.style.top = Math.round(position.top - rect.top) + "px";
 		}
 
 		function positionEmojiPopover(lineElement) {
@@ -1268,7 +1399,7 @@
 					focusedLine.scrollIntoView({ behavior: "smooth", block: "nearest" });
 				}
 
-				clampActionBarPosition(focusedLine);
+				positionActionBar(focusedLine);
 			}
 		}
 
@@ -1283,7 +1414,7 @@
 			}
 
 			closeOpenPicker();
-			clampActionBarPosition(lineElement);
+			positionActionBar(lineElement);
 			openPickerLine = lineElement;
 			lineElement.classList.add("silicon-picker-open");
 			positionEmojiPopover(lineElement);
@@ -1601,10 +1732,10 @@
 				lineElement.appendChild(anchor);
 			}
 
-			/* Clamp action bar inside viewport right edge on hover for long messages */
+			/* Keep the action bar inside the view and clear of the message text */
 			lineElement.addEventListener("mouseenter", function () {
 				if (ircv3Enabled) {
-					clampActionBarPosition(lineElement);
+					positionActionBar(lineElement);
 				}
 			}, false);
 
@@ -2144,6 +2275,32 @@
 						closeOpenPicker();
 					}
 				}, false);
+
+				/* Hide the action bars from the moment a text selection starts until it ends. */
+				function setSelecting(selecting) {
+					if (selecting) {
+						document.body.setAttribute("data-silicon-selecting", "1");
+					} else if (document.body.hasAttribute("data-silicon-selecting")) {
+						document.body.removeAttribute("data-silicon-selecting");
+					}
+				}
+
+				document.addEventListener("mousedown", function (ev) {
+					var onBar = ev.target && ev.target.closest && ev.target.closest(".silicon-hover-actions");
+
+					setSelecting(ev.button === 0 && ev.ctrlKey === false && !onBar);
+				}, true);
+
+				document.addEventListener("mouseup", function () {
+					setSelecting(false);
+				}, true);
+
+				/* The button may have been released outside of the view */
+				document.addEventListener("mousemove", function (ev) {
+					if (ev.buttons === 0) {
+						setSelecting(false);
+					}
+				}, true);
 
 				/* Provide message context to TVCLogPolicy right before WebKit builds the native NSMenu. */
 				document.addEventListener("contextmenu", function (ev) {
