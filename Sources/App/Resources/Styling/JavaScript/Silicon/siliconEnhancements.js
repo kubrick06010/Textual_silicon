@@ -969,8 +969,9 @@
 			"body[data-silicon-ircv3=\"1\"] .silicon-hover-anchor {",
 			"  display: inline-block;",
 			"}",
-			/* While hidden, the bar is parked on the side of the anchor where overflow cannot be
-			   scrolled to: otherwise long messages give the view a horizontal scroller. */
+			/* Until it is shown in a calculated position, the bar is parked on the side of the anchor
+			   where overflow cannot be scrolled to. Even a moment outside of the view is enough for
+			   WebKit to keep a horizontal scroller. */
 			".silicon-hover-actions {",
 			"  position: absolute;",
 			"  right: 0;",
@@ -1001,12 +1002,16 @@
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid]:hover .silicon-hover-actions,",
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-picker-open .silicon-hover-actions,",
 			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-kb-focus .silicon-hover-actions {",
-			"  right: auto;",
-			"  left: var(--silicon-bar-left, 8px);",
-			"  top: var(--silicon-bar-top, 0);",
 			"  transition: opacity 0.1s ease;",
 			"  opacity: 1;",
 			"  pointer-events: auto;",
+			"}",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid]:hover .silicon-hover-actions.silicon-bar-placed,",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-picker-open .silicon-hover-actions.silicon-bar-placed,",
+			"body[data-silicon-ircv3=\"1\"] div.line[data-msgid].silicon-kb-focus .silicon-hover-actions.silicon-bar-placed {",
+			"  right: auto;",
+			"  left: var(--silicon-bar-left);",
+			"  top: var(--silicon-bar-top);",
 			"}",
 			/* Never in the way while text is being selected with the mouse */
 			"body[data-silicon-ircv3=\"1\"][data-silicon-selecting=\"1\"] div.line[data-msgid] .silicon-hover-actions {",
@@ -1333,6 +1338,7 @@
 
 			bar.style.setProperty("--silicon-bar-left", Math.round(position.left - anchor.left) + "px");
 			bar.style.setProperty("--silicon-bar-top", Math.round(position.top - anchor.top) + "px");
+			bar.classList.add("silicon-bar-placed");
 		}
 
 		function positionEmojiPopover(lineElement) {
@@ -2282,6 +2288,19 @@
 				document.addEventListener("keydown", function (ev) {
 					if (ev && ev.key === "Escape") {
 						closeOpenPicker();
+					}
+				}, false);
+
+				/* Positions calculated for another width may be outside of the view */
+				window.addEventListener("resize", function () {
+					var placed = document.querySelectorAll(".silicon-bar-placed");
+
+					for (var i = 0; i < placed.length; i++) {
+						placed[i].classList.remove("silicon-bar-placed");
+					}
+
+					if (openPickerLine || focusedLine) {
+						positionActionBar(openPickerLine || focusedLine);
 					}
 				}, false);
 
